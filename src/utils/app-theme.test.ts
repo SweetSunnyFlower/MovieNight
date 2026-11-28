@@ -1,12 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('@/global.css', () => ({}));
-vi.mock('react-native', () => ({
-  Platform: {
-    select: (options: Record<string, unknown>) => options.default ?? options.ios,
-  },
-}));
-
 import {
   APP_SKIN_BLACK_GOLD,
   APP_SKIN_BLUE_GOLD,
@@ -19,6 +11,13 @@ import {
 } from '@/constants/app-settings';
 import { Colors, SKINS } from '@/constants/theme';
 import { normalizeSkinPreference, resolvePalette, resolveThemeName } from './app-theme';
+
+vi.mock('@/global.css', () => ({}));
+vi.mock('react-native', () => ({
+  Platform: {
+    select: (options: Record<string, unknown>) => options.default ?? options.ios,
+  },
+}));
 
 const ALL_SKINS = [
   APP_SKIN_DEFAULT,
