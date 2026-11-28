@@ -53,6 +53,7 @@ export function AppVersionUpdateChecker() {
     setDownloadVisible(true);
     try {
       await downloadAndInstallApk(updateInfo.updateUrl, {
+        version: updateInfo.latestVersion,
         expectedSize: updateInfo.size,
         expectedMd5: updateInfo.md5,
         onProgress: ({ progress }) => {

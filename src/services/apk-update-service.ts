@@ -20,16 +20,24 @@ type DownloadAndInstallApkOptions = {
   onProgress?: (progress: ApkDownloadProgress) => void;
   expectedSize?: number;
   expectedMd5?: string;
+  version?: string;
 };
 
-function getApkFileUri() {
+function sanitizeVersionForFileName(version?: string) {
+  const safe = (version ?? '').replace(/[^0-9A-Za-z._-]/g, '');
+  return safe || 'unknown';
+}
+
+function getApkFileUri(version?: string) {
   if (!FileSystem.cacheDirectory) {
     throw new Error('无法访问应用缓存目录');
   }
 
   // 唯一文件名：部分系统安装器会按固定路径缓存旧的 APK 解析结果，
   // 复用同一个文件名会导致新版本被识别成旧版本。
-  return `${FileSystem.cacheDirectory}${APK_DIRECTORY_NAME}/${APK_FILE_PREFIX}-${Date.now()}${APK_FILE_EXTENSION}`;
+  return `${FileSystem.cacheDirectory}${APK_DIRECTORY_NAME}/${APK_FILE_PREFIX}-${sanitizeVersionForFileName(
+    version
+  )}-${Date.now()}${APK_FILE_EXTENSION}`;
 }
 
 async function cleanupOldUpdateFiles(apkDir: string, currentFileName: string) {
@@ -58,7 +66,7 @@ export async function downloadAndInstallApk(updateUrl: string, options: Download
   }
   validateApkUrl(updateUrl);
 
-  const apkUri = getApkFileUri();
+  const apkUri = getApkFileUri(options.version);
   const apkDir = apkUri.slice(0, apkUri.lastIndexOf('/') + 1);
   const apkFileName = apkUri.slice(apkDir.length);
 
