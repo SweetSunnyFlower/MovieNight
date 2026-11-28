@@ -1,69 +1,108 @@
 import {
-  APP_THEME_DARK,
-  APP_THEME_LIGHT,
+  APP_SKIN_DEFAULT,
+  APP_SKIN_SETTING_KEY,
   APP_THEME_SETTING_KEY,
   APP_THEME_SYSTEM,
+  type AppSkinPreference,
   type AppThemePreference,
 } from '@/constants/app-settings';
-import type { Colors } from '@/constants/theme';
+import type { AppColorScheme, Palette } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { getAppSetting, setAppSetting } from '@/services/database';
+import {
+  normalizeColorScheme,
+  normalizeSkinPreference,
+  normalizeThemePreference,
+  resolvePalette,
+  resolveThemeName,
+} from '@/utils/app-theme';
 import { useSQLiteContext } from 'expo-sqlite';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-
-type AppColorScheme = keyof typeof Colors;
-type ColorSchemeInput = AppColorScheme | 'unspecified' | null | undefined;
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 
 type AppThemeContextValue = {
   themePreference: AppThemePreference;
+  skinPreference: AppSkinPreference;
   themeName: AppColorScheme;
   systemThemeName: AppColorScheme;
+  palette: Palette;
   setThemePreference: (preference: AppThemePreference) => Promise<void>;
+  setSkinPreference: (skin: AppSkinPreference) => Promise<void>;
 };
 
 const AppThemeContext = createContext<AppThemeContextValue | null>(null);
 
-export function normalizeColorScheme(scheme: ColorSchemeInput): AppColorScheme {
-  return scheme === APP_THEME_DARK ? APP_THEME_DARK : APP_THEME_LIGHT;
-}
-
-function normalizeThemePreference(value?: string | null): AppThemePreference {
-  if (value === APP_THEME_LIGHT || value === APP_THEME_DARK || value === APP_THEME_SYSTEM) {
-    return value;
-  }
-  return APP_THEME_SYSTEM;
-}
-
-function resolveThemeName(preference: AppThemePreference, systemThemeName: AppColorScheme): AppColorScheme {
-  if (preference === APP_THEME_LIGHT || preference === APP_THEME_DARK) return preference;
-  return systemThemeName;
-}
+export { normalizeColorScheme } from '@/utils/app-theme';
 
 export function AppThemeProvider({ children }: { children: ReactNode }) {
   const db = useSQLiteContext();
   const systemThemeName = normalizeColorScheme(useColorScheme());
   const [themePreference, setThemePreferenceState] = useState<AppThemePreference>(APP_THEME_SYSTEM);
+  const [skinPreference, setSkinPreferenceState] = useState<AppSkinPreference>(APP_SKIN_DEFAULT);
 
   useEffect(() => {
     let cancelled = false;
-    getAppSetting(db, APP_THEME_SETTING_KEY).then((value) => {
+    Promise.all([
+      getAppSetting(db, APP_THEME_SETTING_KEY),
+      getAppSetting(db, APP_SKIN_SETTING_KEY),
+    ]).then(([storedTheme, storedSkin]) => {
       if (cancelled) return;
-      setThemePreferenceState(normalizeThemePreference(value));
+      setThemePreferenceState(normalizeThemePreference(storedTheme));
+      setSkinPreferenceState(normalizeSkinPreference(storedSkin));
     });
     return () => {
       cancelled = true;
     };
   }, [db]);
 
-  const setThemePreference = useCallback(async (preference: AppThemePreference) => {
-    setThemePreferenceState(preference);
-    await setAppSetting(db, APP_THEME_SETTING_KEY, preference);
-  }, [db]);
+  const setThemePreference = useCallback(
+    async (preference: AppThemePreference) => {
+      setThemePreferenceState(preference);
+      await setAppSetting(db, APP_THEME_SETTING_KEY, preference);
+    },
+    [db]
+  );
+
+  const setSkinPreference = useCallback(
+    async (skin: AppSkinPreference) => {
+      setSkinPreferenceState(skin);
+      try {
+        await setAppSetting(db, APP_SKIN_SETTING_KEY, skin);
+      } catch {
+        // Keep the in-memory selection for this session.
+      }
+    },
+    [db]
+  );
 
   const themeName = resolveThemeName(themePreference, systemThemeName);
+  const palette = resolvePalette(skinPreference, themeName);
   const value = useMemo(
-    () => ({ themePreference, themeName, systemThemeName, setThemePreference }),
-    [setThemePreference, systemThemeName, themeName, themePreference]
+    () => ({
+      themePreference,
+      skinPreference,
+      themeName,
+      systemThemeName,
+      palette,
+      setThemePreference,
+      setSkinPreference,
+    }),
+    [
+      palette,
+      setSkinPreference,
+      setThemePreference,
+      skinPreference,
+      systemThemeName,
+      themeName,
+      themePreference,
+    ]
   );
 
   return <AppThemeContext.Provider value={value}>{children}</AppThemeContext.Provider>;
