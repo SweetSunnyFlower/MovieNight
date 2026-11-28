@@ -523,6 +523,9 @@ EAS 构建配置在 `eas.json`：
 2. Expo 本地 Release 构建。
 3. EAS 云端构建。
 
+完整的版本升级、APK 校验和 GitHub Release 发布流程见
+[构建并发布 Android APK 到 GitHub Release](./docs/github-release-publish.md)。
+
 ### 构建目录速查
 
 | 类型 | 构建命令 | 输出目录 / 文件 |

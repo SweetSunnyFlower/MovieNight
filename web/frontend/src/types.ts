@@ -50,6 +50,7 @@ export type SiteSourceItem = {
   description: string
   availability: SiteSourceAvailability
   checkedAt?: number
+  sortOrder: number
   valid: boolean
   error?: string
 }

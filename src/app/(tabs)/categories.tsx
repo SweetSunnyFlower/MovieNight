@@ -3,12 +3,20 @@ import { TagSelector } from '@/components/movie/tag-selector';
 import { VodCard } from '@/components/movie/vod-card';
 import { ThemedText } from '@/components/themed-text';
 import { useSite } from '@/context/site-context';
+import { useSpace } from '@/context/space-context';
 import { useThemeName } from '@/hooks/use-theme';
 import type { VodClass, VodItem } from '@/models/vod';
 import { fetchCategories, fetchVodByCategory } from '@/services/cms-api';
+import { addSite, getAllSites } from '@/services/database';
+import { fetchOnlineSiteSources } from '@/services/site-sources';
+import {
+  selectSiteSourcesForImport,
+  siteSourceCategoryForSpace,
+} from '@/utils/site-auto-import';
 import { LatestRequest } from '@/utils/latest-request';
 import { FlashList } from '@shopify/flash-list';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,7 +33,9 @@ export default function CategoriesScreen() {
   const insets = useSafeAreaInsets();
   const themeName = useThemeName();
   const palette = themeName === 'dark' ? darkPalette : lightPalette;
-  const { site } = useSite();
+  const db = useSQLiteContext();
+  const { space } = useSpace();
+  const { site, sites, isHydrating, refreshSites } = useSite();
 
   const [categories, setCategories] = useState<VodClass[]>([]);
   const [selectedParentId, setSelectedParentId] = useState<number | null>(null);
@@ -37,6 +47,9 @@ export default function CategoriesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [autoImporting, setAutoImporting] = useState(false);
+  const [autoImportError, setAutoImportError] = useState('');
+  const autoImportingRef = useRef(false);
   const pageRef = useRef(1);
   const pageCountRef = useRef(1);
   const categoryRequestRef = useRef(new LatestRequest());
@@ -122,6 +135,43 @@ export default function CategoriesScreen() {
     }
   }, [site, loadCategoryItems]);
 
+  const autoImportSites = useCallback(async (signal?: AbortSignal) => {
+    if (autoImportingRef.current) return;
+    autoImportingRef.current = true;
+    setAutoImporting(true);
+    setAutoImportError('');
+    try {
+      const result = await fetchOnlineSiteSources(siteSourceCategoryForSpace(space), signal);
+      if (signal?.aborted) return;
+      const existingSites = await getAllSites(db, space);
+      const existingUrls = new Set(existingSites.map((item) => item.url));
+      const selected = selectSiteSourcesForImport(result.items, existingUrls);
+      for (const item of selected) {
+        if (signal?.aborted) return;
+        await addSite(db, item.apiBase.trim(), item.name, '', space);
+      }
+      await refreshSites();
+      if (selected.length === 0) {
+        setAutoImportError('在线站点库暂无可导入资源站');
+      }
+    } catch (error) {
+      if (!signal?.aborted) {
+        console.error('[Categories] Auto import sites failed:', error);
+        setAutoImportError(error instanceof Error ? error.message : '资源站自动获取失败');
+      }
+    } finally {
+      autoImportingRef.current = false;
+      setAutoImporting(false);
+    }
+  }, [db, refreshSites, space]);
+
+  useFocusEffect(useCallback(() => {
+    if (isHydrating || sites.length > 0) return;
+    const controller = new AbortController();
+    void autoImportSites(controller.signal);
+    return () => controller.abort();
+  }, [autoImportSites, isHydrating, sites.length]));
+
   useEffect(() => {
     void Promise.resolve().then(loadCategories);
   }, [loadCategories]);
@@ -176,6 +226,22 @@ export default function CategoriesScreen() {
     <VodCard vod={item} baseUrl={site?.url} onPress={handleVodPress} index={index} />
   );
 
+  if (isHydrating || autoImporting) {
+    return (
+      <View style={[styles.container, { backgroundColor: palette.background }]}>
+        <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
+          <Text style={[styles.siteText, { color: palette.text }]}>分类</Text>
+        </View>
+        <View style={styles.centerContainer}>
+          <ActivityIndicator color={palette.text} />
+          <Text style={{ color: palette.secondaryText, marginTop: 12, fontWeight: '700' }}>
+            正在初始化在线资源站…
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   if (!site) {
     return (
       <View style={[styles.container, { backgroundColor: palette.background }]}>
@@ -183,11 +249,18 @@ export default function CategoriesScreen() {
           <Text style={[styles.siteText, { color: palette.text }]}>分类</Text>
         </View>
         <View style={styles.centerContainer}>
-          <ThemedText type="defaultSemiBold" style={{ color: palette.secondaryText }}>当前空间暂无资源站</ThemedText>
+          <ThemedText type="defaultSemiBold" style={{ color: palette.secondaryText }}>
+            {autoImportError || '当前空间暂无资源站'}
+          </ThemedText>
           <Pressable
             style={({ pressed }) => [styles.retryBtn, { backgroundColor: palette.text }, pressed && { opacity: 0.75 }]}
-            onPress={handleSitePress}>
-            <Text style={[styles.retryText, { color: palette.inverseText }]}>去添加</Text>
+            onPress={() => void autoImportSites()}>
+            <Text style={[styles.retryText, { color: palette.inverseText }]}>重新获取资源站</Text>
+          </Pressable>
+          <Pressable onPress={handleSitePress} hitSlop={8}>
+            <Text style={{ color: palette.secondaryText, marginTop: 14, fontSize: 13, fontWeight: '700' }}>
+              手动管理站点
+            </Text>
           </Pressable>
         </View>
       </View>

@@ -30,6 +30,7 @@ type Record struct {
 	Availability Availability `json:"availability"`
 	Error        string       `json:"error,omitempty"`
 	CheckedAt    int64        `json:"checkedAt"`
+	SortOrder    int64        `json:"sortOrder"`
 	CreatedAt    int64        `json:"createdAt"`
 	UpdatedAt    int64        `json:"updatedAt"`
 }
@@ -59,6 +60,7 @@ func OpenStore(path string) (*Store, error) {
 			availability TEXT NOT NULL DEFAULT 'unknown',
 			error TEXT NOT NULL DEFAULT '',
 			checked_at INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL,
 			UNIQUE(category, api_base)
@@ -102,6 +104,16 @@ func OpenStore(path string) (*Store, error) {
 			return nil, fmt.Errorf("migrate site source checked time: %w", err)
 		}
 	}
+	if !existing["sort_order"] {
+		if _, err := db.Exec(`ALTER TABLE site_sources ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("migrate site source sort order: %w", err)
+		}
+		if _, err := db.Exec(`UPDATE site_sources SET sort_order = id`); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("initialize site source sort order: %w", err)
+		}
+	}
 	if _, err := db.Exec(`
 		UPDATE site_sources
 		SET error = '', checked_at = 0
@@ -119,8 +131,8 @@ func (s *Store) Close() error {
 
 func (s *Store) List(ctx context.Context, category string) ([]Record, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, category, name, root_url, api_base, description, availability, error, checked_at, created_at, updated_at
-		FROM site_sources WHERE category = ? ORDER BY name COLLATE NOCASE ASC
+		SELECT id, category, name, root_url, api_base, description, availability, error, checked_at, sort_order, created_at, updated_at
+		FROM site_sources WHERE category = ? ORDER BY sort_order ASC, id ASC
 	`, category)
 	if err != nil {
 		return nil, err
@@ -158,8 +170,8 @@ func (s *Store) Sync(ctx context.Context, category string, items []Item) error {
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO site_sources
-				(category, name, root_url, api_base, description, availability, error, checked_at, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?)
+				(category, name, root_url, api_base, description, availability, error, checked_at, sort_order, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, '', 0, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM site_sources WHERE category = ?), ?, ?)
 			ON CONFLICT(category, api_base) DO UPDATE SET
 				name = excluded.name,
 				root_url = excluded.root_url,
@@ -168,7 +180,7 @@ func (s *Store) Sync(ctx context.Context, category string, items []Item) error {
 				error = '',
 				checked_at = 0,
 				updated_at = excluded.updated_at
-		`, category, item.Name, item.RootURL, item.APIBase, item.Description, AvailabilityUnknown, now, now); err != nil {
+		`, category, item.Name, item.RootURL, item.APIBase, item.Description, AvailabilityUnknown, category, now, now); err != nil {
 			return err
 		}
 	}
@@ -182,8 +194,8 @@ func (s *Store) Upsert(ctx context.Context, category string, item Item) (Record,
 	now := time.Now().Unix()
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO site_sources
-			(category, name, root_url, api_base, description, availability, error, checked_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?)
+			(category, name, root_url, api_base, description, availability, error, checked_at, sort_order, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, '', 0, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM site_sources WHERE category = ?), ?, ?)
 		ON CONFLICT(category, api_base) DO UPDATE SET
 			name = excluded.name,
 			root_url = excluded.root_url,
@@ -192,7 +204,7 @@ func (s *Store) Upsert(ctx context.Context, category string, item Item) (Record,
 			error = '',
 			checked_at = 0,
 			updated_at = excluded.updated_at
-	`, category, item.Name, item.RootURL, item.APIBase, item.Description, AvailabilityUnknown, now, now); err != nil {
+	`, category, item.Name, item.RootURL, item.APIBase, item.Description, AvailabilityUnknown, category, now, now); err != nil {
 		return Record{}, err
 	}
 	return s.GetByAPIBase(ctx, category, item.APIBase)
@@ -200,14 +212,14 @@ func (s *Store) Upsert(ctx context.Context, category string, item Item) (Record,
 
 func (s *Store) Get(ctx context.Context, id int64) (Record, error) {
 	return scanRecord(s.db.QueryRowContext(ctx, `
-		SELECT id, category, name, root_url, api_base, description, availability, error, checked_at, created_at, updated_at
+		SELECT id, category, name, root_url, api_base, description, availability, error, checked_at, sort_order, created_at, updated_at
 		FROM site_sources WHERE id = ?
 	`, id))
 }
 
 func (s *Store) GetByAPIBase(ctx context.Context, category, apiBase string) (Record, error) {
 	return scanRecord(s.db.QueryRowContext(ctx, `
-		SELECT id, category, name, root_url, api_base, description, availability, error, checked_at, created_at, updated_at
+		SELECT id, category, name, root_url, api_base, description, availability, error, checked_at, sort_order, created_at, updated_at
 		FROM site_sources WHERE category = ? AND api_base = ?
 	`, category, apiBase))
 }
@@ -244,9 +256,9 @@ func (s *Store) Create(ctx context.Context, item Record) (Record, error) {
 	now := time.Now().Unix()
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO site_sources
-			(category, name, root_url, api_base, description, availability, error, checked_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?)
-	`, item.Category, item.Name, item.RootURL, item.APIBase, item.Description, AvailabilityUnknown, now, now)
+			(category, name, root_url, api_base, description, availability, error, checked_at, sort_order, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, '', 0, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM site_sources WHERE category = ?), ?, ?)
+	`, item.Category, item.Name, item.RootURL, item.APIBase, item.Description, AvailabilityUnknown, item.Category, now, now)
 	if err != nil {
 		return Record{}, err
 	}
@@ -260,6 +272,11 @@ func (s *Store) Create(ctx context.Context, item Record) (Record, error) {
 	item.CheckedAt = 0
 	item.CreatedAt = now
 	item.UpdatedAt = now
+	var sortOrder int64
+	if err := s.db.QueryRowContext(ctx, `SELECT sort_order FROM site_sources WHERE id = ?`, id).Scan(&sortOrder); err != nil {
+		return Record{}, err
+	}
+	item.SortOrder = sortOrder
 	return item, nil
 }
 
@@ -281,6 +298,36 @@ func (s *Store) Update(ctx context.Context, id int64, item Record) error {
 		return errors.New("站点不存在")
 	}
 	return nil
+}
+
+func (s *Store) SetTop(ctx context.Context, category string, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var exists int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM site_sources WHERE id = ? AND category = ?
+	`, id, category).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return errors.New("站点不存在")
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE site_sources
+		SET sort_order = (
+			SELECT COALESCE(MIN(sort_order), 0) - 1
+			FROM site_sources
+			WHERE category = ?
+		), updated_at = ?
+		WHERE id = ? AND category = ?
+	`, category, time.Now().Unix(), id, category); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Delete(ctx context.Context, id int64) error {
@@ -315,6 +362,7 @@ func scanRecord(scanner recordScanner) (Record, error) {
 		&availability,
 		&item.Error,
 		&item.CheckedAt,
+		&item.SortOrder,
 		&item.CreatedAt,
 		&item.UpdatedAt,
 	)

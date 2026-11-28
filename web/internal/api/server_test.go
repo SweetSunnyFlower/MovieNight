@@ -281,6 +281,38 @@ func TestAdminSiteSourcesStreamReportsProgressAndPersistsRows(t *testing.T) {
 	if probed.Availability != string(sitesource.AvailabilityAvailable) || apiProbeCalls != 1 {
 		t.Fatalf("probe response = %+v, calls=%d", probed, apiProbeCalls)
 	}
+
+	response = perform(
+		handler,
+		http.MethodPost,
+		"/api/admin/site-sources",
+		`{"category":"video","name":"置顶资源","apiBase":"https://top.example/api/provide/vod/"}`,
+		cookies[0],
+	)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create site status = %d body=%s", response.Code, response.Body.String())
+	}
+	var created siteSourceItem
+	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	response = perform(
+		handler,
+		http.MethodPost,
+		fmt.Sprintf("/api/admin/site-sources/%s/top", created.ID),
+		"",
+		cookies[0],
+	)
+	if response.Code != http.StatusOK {
+		t.Fatalf("top site status = %d body=%s", response.Code, response.Body.String())
+	}
+	var ordered siteSourceResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &ordered); err != nil {
+		t.Fatal(err)
+	}
+	if len(ordered.Items) != 2 || ordered.Items[0].Name != "置顶资源" {
+		t.Fatalf("ordered sites = %+v", ordered.Items)
+	}
 }
 
 func performMultipart(

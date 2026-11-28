@@ -52,12 +52,12 @@ export const adminApi = {
     request<SiteSourceResult>(`/api/site-sources?category=${category}${refresh ? "&refresh=1" : ""}`),
   siteSourceSyncUrl: (category: SiteSourceCategory) =>
     `/api/admin/site-sources/sync-stream?category=${encodeURIComponent(category)}`,
-  createSiteSource: (item: Omit<SiteSourceItem, "id" | "error" | "availability" | "checkedAt" | "valid"> & { category: SiteSourceCategory }) =>
+  createSiteSource: (item: Omit<SiteSourceItem, "id" | "error" | "availability" | "checkedAt" | "sortOrder" | "valid"> & { category: SiteSourceCategory }) =>
     request<SiteSourceItem>("/api/admin/site-sources", {
       method: "POST",
       body: JSON.stringify(item),
     }),
-  updateSiteSource: (id: string, item: Omit<SiteSourceItem, "id" | "error" | "availability" | "checkedAt" | "valid"> & { category: SiteSourceCategory }) =>
+  updateSiteSource: (id: string, item: Omit<SiteSourceItem, "id" | "error" | "availability" | "checkedAt" | "sortOrder" | "valid"> & { category: SiteSourceCategory }) =>
     request<{ ok: boolean }>(`/api/admin/site-sources/${id}`, {
       method: "PUT",
       body: JSON.stringify(item),
@@ -66,6 +66,8 @@ export const adminApi = {
     request<{ ok: boolean }>(`/api/admin/site-sources/${id}`, { method: "DELETE" }),
   probeSiteSource: (id: string) =>
     request<SiteSourceItem>(`/api/admin/site-sources/${id}/probe`, { method: "POST" }),
+  topSiteSource: (id: string) =>
+    request<SiteSourceResult>(`/api/admin/site-sources/${id}/top`, { method: "POST" }),
   retryCache: () =>
     request<CacheState>("/api/admin/cache/retry", { method: "POST" }),
   uploadCache: async (file: File) => {

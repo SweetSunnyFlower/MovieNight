@@ -66,3 +66,38 @@ func TestStoreSyncAndCRUD(t *testing.T) {
 		t.Fatalf("x items=%d err=%v", len(xItems), err)
 	}
 }
+
+func TestStoreSetTopChangesListOrder(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "sources.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+
+	if err := store.Sync(ctx, CategoryVideo, []Item{
+		{Name: "First", APIBase: "https://first.example/api/provide/vod/"},
+		{Name: "Second", APIBase: "https://second.example/api/provide/vod/"},
+		{Name: "Third", APIBase: "https://third.example/api/provide/vod/"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.List(ctx, CategoryVideo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 || items[0].Name != "First" {
+		t.Fatalf("initial order = %+v", items)
+	}
+
+	if err := store.SetTop(ctx, CategoryVideo, items[2].ID); err != nil {
+		t.Fatal(err)
+	}
+	items, err = store.List(ctx, CategoryVideo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := []string{items[0].Name, items[1].Name, items[2].Name}; got[0] != "Third" || got[1] != "First" || got[2] != "Second" {
+		t.Fatalf("order after top = %v", got)
+	}
+}

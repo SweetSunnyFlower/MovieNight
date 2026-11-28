@@ -124,6 +124,7 @@ type siteSourceItem struct {
 	Valid        bool   `json:"valid"`
 	Error        string `json:"error,omitempty"`
 	CheckedAt    int64  `json:"checkedAt,omitempty"`
+	SortOrder    int64  `json:"sortOrder"`
 }
 
 type siteSourceResponse struct {
@@ -164,6 +165,7 @@ func buildSiteSourceItem(record sitesource.Record) siteSourceItem {
 		Valid:        record.Availability == sitesource.AvailabilityAvailable,
 		Error:        record.Error,
 		CheckedAt:    record.CheckedAt,
+		SortOrder:    record.SortOrder,
 	}
 }
 
@@ -217,7 +219,7 @@ func (s *Server) adminSiteSources(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "站点已存在或保存失败")
 		return
 	}
-	writeJSON(w, http.StatusCreated, record)
+	writeJSON(w, http.StatusCreated, buildSiteSourceItem(record))
 }
 
 type siteSourceStreamStart struct {
@@ -388,6 +390,10 @@ func (s *Server) adminSiteSourceItem(w http.ResponseWriter, r *http.Request) {
 		s.adminSiteSourceProbe(w, r, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "top" {
+		s.adminSiteSourceTop(w, r, id)
+		return
+	}
 	if len(parts) != 1 {
 		writeError(w, http.StatusNotFound, "站点操作不存在")
 		return
@@ -422,6 +428,28 @@ func (s *Server) adminSiteSourceItem(w http.ResponseWriter, r *http.Request) {
 	default:
 		methodNotAllowed(w)
 	}
+}
+
+func (s *Server) adminSiteSourceTop(w http.ResponseWriter, r *http.Request, id int64) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	record, err := s.siteStore.Get(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "站点不存在")
+		return
+	}
+	if err := s.siteStore.SetTop(r.Context(), record.Category, id); err != nil {
+		writeError(w, http.StatusInternalServerError, "置顶站点失败")
+		return
+	}
+	records, err := s.siteStore.List(r.Context(), record.Category)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取站点数据失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, buildSiteSourceResult(record.Category, records))
 }
 
 func (s *Server) adminSiteSourceProbe(w http.ResponseWriter, r *http.Request, id int64) {

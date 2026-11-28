@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   ActivityIcon,
+  ArrowUpToLineIcon,
   CopyIcon,
   Globe2Icon,
   Loader2Icon,
@@ -90,8 +91,11 @@ const emptyEditor: EditorState = {
 }
 
 function mergeSiteSource(items: SiteSourceItem[], item: SiteSourceItem) {
-  return [...items.filter((current) => current.id !== item.id), item]
-    .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"))
+  const index = items.findIndex((current) => current.id === item.id)
+  if (index < 0) return [...items, item]
+  const next = [...items]
+  next[index] = item
+  return next
 }
 
 function parseStreamMessage<T>(event: Event): T | null {
@@ -121,6 +125,7 @@ export function SiteSourcesPanel() {
   const [deleteItem, setDeleteItem] = useState<SiteSourceItem | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [probingIds, setProbingIds] = useState<Set<string>>(new Set())
+  const [toppingId, setToppingId] = useState<string | null>(null)
   const [batchProbeProgress, setBatchProbeProgress] =
     useState<BatchProbeProgress | null>(null)
 
@@ -346,6 +351,20 @@ export function SiteSourcesPanel() {
     }
   }
 
+  async function topItem(item: SiteSourceItem) {
+    if (toppingId || batchProbeProgress || refreshing) return
+    setToppingId(item.id)
+    try {
+      const result = await adminApi.topSiteSource(item.id)
+      setData(result)
+      toast.success(`「${item.name}」已置顶，App 下次导入时将优先选择`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "置顶失败")
+    } finally {
+      setToppingId(null)
+    }
+  }
+
   async function probeAllItems() {
     if (
       batchProbeProgress
@@ -535,14 +554,17 @@ export function SiteSourcesPanel() {
                   <TableHead>状态</TableHead>
                   <TableHead>API 地址</TableHead>
                   <TableHead className="w-[32%]">说明</TableHead>
-                  <TableHead className="w-36 text-right">操作</TableHead>
+                  <TableHead className="w-44 text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.items.map((item) => (
+                {data.items.map((item, index) => (
                   <TableRow key={item.id}>
                     <TableCell className="font-medium">
-                      {item.name || `站点 ${item.id}`}
+                      <div className="flex items-center gap-2">
+                        <span>{item.name || `站点 ${item.id}`}</span>
+                        {index === 0 ? <Badge variant="outline">首位</Badge> : null}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-col items-start gap-1">
@@ -590,6 +612,24 @@ export function SiteSourcesPanel() {
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={
+                            index === 0
+                            || toppingId !== null
+                            || probingIds.size > 0
+                            || refreshing
+                            || batchProbeProgress !== null
+                          }
+                          onClick={() => void topItem(item)}>
+                          {toppingId === item.id ? (
+                            <Loader2Icon data-icon="inline-start" className="animate-spin" />
+                          ) : (
+                            <ArrowUpToLineIcon data-icon="inline-start" />
+                          )}
+                          {toppingId === item.id ? "置顶中" : "置顶"}
+                        </Button>
                         <Button
                           size="sm"
                           variant="outline"

@@ -1,6 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { PREDEFINED_IPTV_SOURCES } from '@/constants/iptv';
-import { PREDEFINED_SITES, RETIRED_SITE_URLS } from '@/constants/sites';
 import type { DownloadRecord, DownloadRequestedState, DownloadState, DownloadType } from '@/models/download';
 import type { AppSpace } from '@/models/space';
 import type { FavoriteInput, LiveFavoriteInput, LiveWatchHistoryInput, WatchHistoryInput } from '@/models/user-data';
@@ -467,48 +466,23 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_downloads_runnable ON downloads(requestedState, state, leaseUntil, createdAt);
   `);
 
-  // Seed predefined sites if table is empty
-  const count = await db.getFirstAsync<{ cnt: number }>("SELECT COUNT(*) as cnt FROM sites WHERE space = 'normal'");
-  if (count?.cnt === 0) {
-    for (let i = 0; i < PREDEFINED_SITES.length; i++) {
-      const site = PREDEFINED_SITES[i];
-      await db.runAsync(
-        "INSERT INTO sites (url, name, detail, isDefault, isActive, space) VALUES (?, ?, ?, ?, ?, 'normal')",
-        [site.url, site.name, site.detail, site.isDefault ? 1 : 0, i === 0 ? 1 : 0]
-      );
-    }
-  }
-
-  // Remove retired predefined sites and move an active retired site to the
-  // first verified working fallback. Custom sites are left untouched.
-  const retiredSiteUrls = new Set<string>(RETIRED_SITE_URLS);
-  const activeSite = await db.getFirstAsync<{ id: number; url: string }>(
-    "SELECT id, url FROM sites WHERE space = 'normal' AND isActive = 1 LIMIT 1"
-  );
-  if (activeSite && retiredSiteUrls.has(activeSite.url)) {
-    const fallback = PREDEFINED_SITES[0];
-    const fallbackRow = await db.getFirstAsync<{ id: number }>(
-      "SELECT id FROM sites WHERE url = ? AND space = 'normal' LIMIT 1",
-      [fallback.url]
+  // Default sites are no longer shipped. Keep user-added/imported sites and
+  // reactivate one existing site in each space if its active row was deleted.
+  await db.execAsync(`
+    DELETE FROM sites WHERE isDefault = 1;
+    UPDATE sites
+    SET isActive = 1
+    WHERE id IN (
+      SELECT MIN(candidate.id)
+      FROM sites candidate
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM sites active
+        WHERE active.space = candidate.space AND active.isActive = 1
+      )
+      GROUP BY candidate.space
     );
-    let fallbackId = fallbackRow?.id;
-    if (!fallbackId) {
-      const result = await db.runAsync(
-        "INSERT INTO sites (url, name, detail, isDefault, isActive, space) VALUES (?, ?, ?, ?, 1, 'normal')",
-        [fallback.url, fallback.name, fallback.detail, fallback.isDefault ? 1 : 0]
-      );
-      fallbackId = result.lastInsertRowId;
-    }
-    await db.runAsync("UPDATE sites SET isActive = 0 WHERE space = 'normal'");
-    await db.runAsync('UPDATE sites SET isActive = 1 WHERE id = ?', [fallbackId]);
-  }
-  if (RETIRED_SITE_URLS.length > 0) {
-    const placeholders = RETIRED_SITE_URLS.map(() => '?').join(', ');
-    await db.runAsync(
-      `DELETE FROM sites WHERE url IN (${placeholders}) AND space = 'normal' AND isActive = 0`,
-      [...RETIRED_SITE_URLS]
-    );
-  }
+  `);
 
   // Seed predefined IPTV sources if table is empty
   const iptvCount = await db.getFirstAsync<{ cnt: number }>("SELECT COUNT(*) as cnt FROM iptv_sources WHERE space = 'normal'");
