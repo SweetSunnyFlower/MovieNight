@@ -15,6 +15,8 @@ export type CachedVersion = {
   version: string
   assetName: string
   size: number
+  digest?: string
+  source?: "download" | "upload"
   cachedAt: string
   localUrl: string
 }

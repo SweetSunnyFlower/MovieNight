@@ -29,6 +29,11 @@ const (
 	StatusFailed      Status = "failed"
 )
 
+const (
+	cacheSourceDownload = "download"
+	cacheSourceUpload   = "upload"
+)
+
 const MaxUploadBytes int64 = 200 << 20
 
 type State struct {
@@ -46,6 +51,8 @@ type CachedVersion struct {
 	Version   string    `json:"version"`
 	AssetName string    `json:"assetName"`
 	Size      int64     `json:"size"`
+	Digest    string    `json:"digest,omitempty"`
+	Source    string    `json:"source,omitempty"`
 	CachedAt  time.Time `json:"cachedAt"`
 	LocalURL  string    `json:"localUrl"`
 }
@@ -88,10 +95,13 @@ func (m *Manager) Status(version string, asset github.Asset) State {
 	}
 	m.mu.Unlock()
 
+	if hasJob && currentState.Status == StatusDownloading {
+		return currentState
+	}
 	if valid, info := m.localState(version, asset); valid {
 		return info
 	}
-	if hasJob {
+	if hasJob && currentState.Status != StatusCached {
 		return currentState
 	}
 	return State{
@@ -115,11 +125,22 @@ func (m *Manager) Ensure(version string, asset github.Asset, force bool) (State,
 	}
 	key := jobKey(version, asset.Name)
 	m.mu.Lock()
-	if job, exists := m.jobs[key]; exists {
-		if !force || job.state.Status != StatusFailed {
-			state := job.state
+	if existing, exists := m.jobs[key]; exists {
+		if existing.state.Status == StatusDownloading {
+			state := existing.state
 			m.mu.Unlock()
 			return state, nil
+		}
+		if existing.state.Status == StatusFailed && !force {
+			state := existing.state
+			m.mu.Unlock()
+			return state, nil
+		}
+		if existing.state.Status == StatusCached && !force {
+			if state, ok := m.localStateLocked(version, asset); ok {
+				m.mu.Unlock()
+				return state, nil
+			}
 		}
 		delete(m.jobs, key)
 	}
@@ -181,7 +202,8 @@ func (m *Manager) StoreUploaded(
 		_ = os.Remove(uploadPath)
 	}()
 
-	written, err := io.Copy(file, io.LimitReader(reader, MaxUploadBytes+1))
+	hasher := sha256.New()
+	written, err := io.Copy(io.MultiWriter(file, hasher), io.LimitReader(reader, MaxUploadBytes+1))
 	if err != nil {
 		m.fail(key, err)
 		return State{}, err
@@ -222,6 +244,8 @@ func (m *Manager) StoreUploaded(
 		Version:   version,
 		AssetName: asset.Name,
 		Size:      written,
+		Digest:    "sha256:" + hex.EncodeToString(hasher.Sum(nil)),
+		Source:    cacheSourceUpload,
 		CachedAt:  now,
 		LocalURL:  m.localURL(version, asset.Name),
 	}
@@ -409,6 +433,8 @@ func (m *Manager) download(ctx context.Context, key, version string, asset githu
 		Version:   version,
 		AssetName: asset.Name,
 		Size:      written,
+		Digest:    "sha256:" + sum,
+		Source:    cacheSourceDownload,
 		CachedAt:  now,
 		LocalURL:  m.localURL(version, asset.Name),
 	}
@@ -457,9 +483,18 @@ func (m *Manager) localState(version string, asset github.Asset) (bool, State) {
 	if err != nil {
 		return false, State{}
 	}
-	meta := CachedVersion{Version: version, AssetName: asset.Name, Size: info.Size(), CachedAt: info.ModTime()}
-	if raw, err := os.ReadFile(path + ".meta.json"); err == nil {
-		_ = json.Unmarshal(raw, &meta)
+	var meta CachedVersion
+	raw, err := os.ReadFile(path + ".meta.json")
+	if err != nil || json.Unmarshal(raw, &meta) != nil {
+		return false, State{}
+	}
+	if meta.Version != version || meta.AssetName != asset.Name || meta.Size != info.Size() {
+		return false, State{}
+	}
+	if meta.Source != cacheSourceUpload && asset.Digest != "" {
+		if meta.Digest == "" || !strings.EqualFold(strings.TrimSpace(meta.Digest), strings.TrimSpace(asset.Digest)) {
+			return false, State{}
+		}
 	}
 	meta.LocalURL = m.localURL(version, asset.Name)
 	return true, State{
@@ -474,27 +509,8 @@ func (m *Manager) localState(version string, asset github.Asset) (bool, State) {
 }
 
 func (m *Manager) localStateLocked(version string, asset github.Asset) (State, bool) {
-	path, ok := m.LocalPath(version, asset.Name)
-	if !ok {
-		return State{}, false
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return State{}, false
-	}
-	return State{
-		Version:    version,
-		AssetName:  asset.Name,
-		Status:     StatusCached,
-		Bytes:      info.Size(),
-		TotalBytes: info.Size(),
-		LocalURL:   m.localURL(version, asset.Name),
-		CachedAt:   ptrTime(info.ModTime()),
-	}, true
-}
-
-func ptrTime(value time.Time) *time.Time {
-	return &value
+	ok, state := m.localState(version, asset)
+	return state, ok
 }
 
 func (m *Manager) localURL(version, assetName string) string {

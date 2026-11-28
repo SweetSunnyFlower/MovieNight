@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,6 +102,195 @@ func TestManagerStoresUploadedAPKImmediately(t *testing.T) {
 	stored, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(stored, content) {
 		t.Fatalf("stored APK mismatch: err=%v", err)
+	}
+}
+
+func TestManagerKeepsUploadedAPKAuthoritative(t *testing.T) {
+	content := testAPK(t)
+	sum := sha256.Sum256(content)
+	manager := NewManager(t.TempDir(), "https://movie.example.com", 3, time.Minute, nil)
+	asset := github.Asset{
+		Name:   "Movie-Night-v1.2.3.apk",
+		Size:   999,
+		Digest: "sha256:different-from-upload",
+	}
+
+	if _, err := manager.StoreUploaded(context.Background(), "1.2.3", asset, bytes.NewReader(content)); err != nil {
+		t.Fatal(err)
+	}
+	path, ok := manager.LocalPath("1.2.3", asset.Name)
+	if !ok {
+		t.Fatal("uploaded APK missing")
+	}
+	raw, err := os.ReadFile(path + ".meta.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta["source"] != "upload" {
+		t.Fatalf("upload source = %v, want %q", meta["source"], "upload")
+	}
+	wantDigest := "sha256:" + fmt.Sprintf("%x", sum)
+	if meta["digest"] != wantDigest {
+		t.Fatalf("upload digest = %v, want %q", meta["digest"], wantDigest)
+	}
+	if status := manager.Status("1.2.3", asset); status.Status != StatusCached {
+		t.Fatalf("uploaded cache should remain authoritative: %+v", status)
+	}
+}
+
+func TestManagerRefreshesCachedDownloadWhenAssetDigestChanges(t *testing.T) {
+	firstContent := []byte("first-apk-content")
+	secondContent := []byte("second-apk-content")
+	firstDigest := sha256.Sum256(firstContent)
+	secondDigest := sha256.Sum256(secondContent)
+
+	var content atomic.Value
+	content.Store(firstContent)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(content.Load().([]byte))
+	}))
+	defer server.Close()
+
+	manager := NewManager(t.TempDir(), "https://movie.example.com", 3, 5*time.Second, server.Client())
+	firstAsset := github.Asset{
+		Name:   "app.apk",
+		URL:    server.URL,
+		Size:   int64(len(firstContent)),
+		Digest: "sha256:" + fmt.Sprintf("%x", firstDigest),
+	}
+	if _, err := manager.Ensure("1.2.3", firstAsset, false); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		status := manager.Status("1.2.3", firstAsset)
+		if status.Status == StatusCached {
+			break
+		}
+		if status.Status == StatusFailed {
+			t.Fatal(status.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("initial cache did not finish: %+v", status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	content.Store(secondContent)
+	secondAsset := github.Asset{
+		Name:   firstAsset.Name,
+		URL:    firstAsset.URL,
+		Size:   int64(len(secondContent)),
+		Digest: "sha256:" + fmt.Sprintf("%x", secondDigest),
+	}
+	state, err := manager.Ensure("1.2.3", secondAsset, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status == StatusCached {
+		t.Fatal("stale download cache was reused after the asset digest changed")
+	}
+
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		status := manager.Status("1.2.3", secondAsset)
+		if status.Status == StatusCached {
+			break
+		}
+		if status.Status == StatusFailed {
+			t.Fatal(status.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("refreshed cache did not finish: %+v", status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	path, ok := manager.LocalPath("1.2.3", secondAsset.Name)
+	if !ok {
+		t.Fatal("refreshed cache file missing")
+	}
+	stored, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored, secondContent) {
+		t.Fatalf("cache still contains stale APK: %q", stored)
+	}
+}
+
+func TestManagerForceRedownloadsCachedAsset(t *testing.T) {
+	firstContent := []byte("first-apk-content")
+	secondContent := []byte("other-apk-content")
+
+	var content atomic.Value
+	content.Store(firstContent)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(content.Load().([]byte))
+	}))
+	defer server.Close()
+
+	manager := NewManager(t.TempDir(), "https://movie.example.com", 3, 5*time.Second, server.Client())
+	firstAsset := github.Asset{
+		Name: "app.apk",
+		URL:  server.URL,
+		Size: int64(len(firstContent)),
+	}
+	if _, err := manager.Ensure("1.2.3", firstAsset, false); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		status := manager.Status("1.2.3", firstAsset)
+		if status.Status == StatusCached {
+			break
+		}
+		if status.Status == StatusFailed {
+			t.Fatal(status.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("initial cache did not finish: %+v", status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	content.Store(secondContent)
+	secondAsset := github.Asset{
+		Name: firstAsset.Name,
+		URL:  firstAsset.URL,
+		Size: int64(len(secondContent)),
+	}
+	state, err := manager.Ensure("1.2.3", secondAsset, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status == StatusCached {
+		t.Fatal("force refresh reused the existing cache")
+	}
+
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		status := manager.Status("1.2.3", secondAsset)
+		if status.Status == StatusCached {
+			break
+		}
+		if status.Status == StatusFailed {
+			t.Fatal(status.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("forced cache did not finish: %+v", status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	path, ok := manager.LocalPath("1.2.3", secondAsset.Name)
+	if !ok {
+		t.Fatal("forced cache file missing")
+	}
+	stored, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored, secondContent) {
+		t.Fatalf("force refresh kept stale APK: %q", stored)
 	}
 }
 
