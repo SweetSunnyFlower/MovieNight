@@ -11,7 +11,13 @@ import { useUserData } from '@/context/user-data-context';
 import { useTheme } from '@/hooks/use-theme';
 import type { Episode, VodDetail } from '@/models/vod';
 import { fetchVodDetail, parseEpisodes } from '@/services/cms-api';
-import { getAppSetting, setAppSetting } from '@/services/database';
+import {
+  deleteAppSetting,
+  getAppSetting,
+  pruneAppSettingsByPrefix,
+  setAppSetting,
+  updateWatchHistoryProgress as dbUpdateWatchHistoryProgress,
+} from '@/services/database';
 import { PlaybackCoordinator } from '@/services/playback-coordinator';
 import { resolvePlaybackUrl, type PlaybackResolveResult } from '@/services/playback-resolver';
 import { bufferPercentFor, buildBufferOptions } from '@/utils/playback';
@@ -30,7 +36,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useVideoPlayer, VideoView, type VideoPlayer, type VideoSource } from 'expo-video';
 import { ChevronLeft, ChevronRight, Download, Heart } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Dimensions, Easing, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Animated, AppState, Dimensions, Easing, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 function firstParam(value?: string | string[]) {
@@ -124,8 +130,26 @@ function settingToBoolean(value: string | null, fallback: boolean) {
   return fallback;
 }
 
+const PLAYBACK_PROGRESS_SETTING_PREFIX = 'player.progress.';
+const PLAYBACK_PROGRESS_MAX_ENTRIES = 200;
+const PLAYBACK_PROGRESS_SAVE_INTERVAL_MS = 5000;
+// Matches the restore guards in shouldRestorePlaybackProgress: positions at or below
+// the start threshold or within the end guard are never restored, so the saved
+// key is removed instead of written.
+const PLAYBACK_PROGRESS_START_SECONDS = 3;
+const PLAYBACK_PROGRESS_END_GUARD_SECONDS = 10;
+
 function playbackProgressSettingKey(rawUrl: string) {
-  return `player.progress.${rawUrl}`;
+  return `${PLAYBACK_PROGRESS_SETTING_PREFIX}${rawUrl}`;
+}
+
+function readFiniteNumber(read: () => number, fallback: number) {
+  try {
+    const value = Number(read());
+    return Number.isFinite(value) ? value : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function PlayerInfoSkeleton() {
@@ -280,7 +304,7 @@ export default function PlayerScreen() {
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   const player = useVideoPlayer(null as VideoSource, () => { });
-  const progressSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const progressSaveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [controlsOpacity] = useState(() => new Animated.Value(1));
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bufferingResumePendingRef = useRef(false);
@@ -290,6 +314,9 @@ export default function PlayerScreen() {
   const lastPlayerAlertRef = useRef('');
   const detailRef = useRef<VodDetail | null>(null);
   const currentTimeRef = useRef(0);
+  const bufferedPositionRef = useRef(0);
+  const bufferingRef = useRef(true);
+  const [bufferedPosition, setBufferedPosition] = useState(0);
   const durationRef = useRef(0);
   const recordProgressEnabledRef = useRef(true);
   const playbackContextRef = useRef({
@@ -305,12 +332,6 @@ export default function PlayerScreen() {
   });
   const { isPlaying } = useEvent(player, 'playingChange', {
     isPlaying: player.playing,
-  });
-  const { currentTime, bufferedPosition } = useEvent(player, 'timeUpdate', {
-    currentTime: player.currentTime,
-    currentLiveTimestamp: null,
-    currentOffsetFromLive: null,
-    bufferedPosition: player.bufferedPosition,
   });
 
   // Context callbacks and route-derived metadata are read through this ref so the
@@ -344,9 +365,8 @@ export default function PlayerScreen() {
   }, [addWatchHistory, episodeName, fallbackTitle, sourceIndex, updateWatchHistoryProgress, vodId, vodNameParam]);
 
   useEffect(() => {
-    currentTimeRef.current = currentTime;
-    durationRef.current = player.duration || mediaDuration;
-  }, [currentTime, mediaDuration, player.duration]);
+    if (mediaDuration > 0) durationRef.current = mediaDuration;
+  }, [mediaDuration]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/immutability -- expo-video 通过属性赋值配置播放器
@@ -422,16 +442,28 @@ export default function PlayerScreen() {
         return null;
       }
     },
-    saveProgress: async (url, positionSeconds, durationSeconds, watchHistoryId) => {
+    saveProgress: async (url, positionSeconds, durationSeconds, watchHistoryId, { final }) => {
       if (!recordProgressEnabledRef.current) return;
+      const key = playbackProgressSettingKey(url);
+      const atStart = positionSeconds <= PLAYBACK_PROGRESS_START_SECONDS;
+      const finished = durationSeconds > 0
+        && positionSeconds >= durationSeconds - PLAYBACK_PROGRESS_END_GUARD_SECONDS;
+      const positionMillis = Math.round(positionSeconds * 1000);
+      const durationMillis = Math.round(durationSeconds * 1000);
       const results = await Promise.allSettled([
-        setAppSetting(db, playbackProgressSettingKey(url), String(Math.floor(positionSeconds))),
+        // Positions that would never be restored drop the key so an older resume
+        // point can't come back after seeking to the start or finishing.
+        atStart || finished
+          ? deleteAppSetting(db, key)
+          : setAppSetting(db, key, String(Math.floor(positionSeconds))),
         watchHistoryId
-          ? coordinatorDepsRef.current.updateWatchHistoryProgress(
-              watchHistoryId,
-              Math.round(positionSeconds * 1000),
-              Math.round(durationSeconds * 1000)
-            )
+          ? final
+            ? coordinatorDepsRef.current.updateWatchHistoryProgress(watchHistoryId, positionMillis, durationMillis)
+            // Periodic saves write the DB only so useUserData consumers don't re-render every few seconds.
+            : dbUpdateWatchHistoryProgress(db, watchHistoryId, positionMillis, durationMillis)
+          : Promise.resolve(),
+        final
+          ? pruneAppSettingsByPrefix(db, PLAYBACK_PROGRESS_SETTING_PREFIX, PLAYBACK_PROGRESS_MAX_ENTRIES)
           : Promise.resolve(),
       ]);
       const failure = results.find((result) => result.status === 'rejected');
@@ -459,7 +491,10 @@ export default function PlayerScreen() {
           vodPic: currentDetail?.vod_pic ?? '',
           episodeName: episodeName ?? '',
           sourceName: context.sourceName ?? '',
-          sourceIndex: sourceIndex ? Number(sourceIndex) : null,
+          sourceIndex: (() => {
+            const index = sourceIndex ? Number(sourceIndex) : NaN;
+            return Number.isFinite(index) ? index : null;
+          })(),
           episodeUrl: context.rawUrl,
           playableUrl: result.playableUrl,
         });
@@ -470,17 +505,38 @@ export default function PlayerScreen() {
     },
   }), [db, player]);
 
-  const flushPlaybackProgress = useCallback(async () => {
-    if (progressSaveTimerRef.current) {
-      clearTimeout(progressSaveTimerRef.current);
-      progressSaveTimerRef.current = null;
-    }
+  const readPlaybackPosition = useCallback(() => ({
+    position: readFiniteNumber(() => player.currentTime, currentTimeRef.current),
+    duration: readFiniteNumber(() => player.duration, 0) || durationRef.current,
+  }), [player]);
+
+  // Final flush: also updates the shared watch-history state.
+  const flushPlaybackProgress = useCallback(async (override?: { position: number; duration: number }) => {
+    const { position, duration } = override ?? readPlaybackPosition();
     try {
-      await coordinator.flush(currentTimeRef.current, durationRef.current);
+      await coordinator.flush(position, duration, { final: true });
     } catch (error) {
       console.warn('[Player] Failed to flush playback progress:', error);
     }
-  }, [coordinator]);
+  }, [coordinator, readPlaybackPosition]);
+
+  useEffect(() => {
+    const subscription = player.addListener('timeUpdate', ({ currentTime, bufferedPosition: nextBuffered }) => {
+      currentTimeRef.current = currentTime;
+      bufferedPositionRef.current = nextBuffered;
+      if (bufferingRef.current) setBufferedPosition(nextBuffered);
+    });
+    return () => subscription.remove();
+  }, [player]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        void flushPlaybackProgress();
+      }
+    });
+    return () => subscription.remove();
+  }, [flushPlaybackProgress]);
 
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -534,6 +590,10 @@ export default function PlayerScreen() {
   ]);
 
   const buffering = resolving || status === 'loading';
+  useEffect(() => {
+    bufferingRef.current = buffering;
+    if (buffering) setBufferedPosition(bufferedPositionRef.current);
+  }, [buffering]);
   const isMediaBuffering = status === 'loading';
   const realBufferPercent = bufferPercentFor(bufferedPosition, player.duration || mediaDuration);
 
@@ -586,6 +646,10 @@ export default function PlayerScreen() {
     setControlsVisible(true);
     scheduleControlsHide();
   }, [scheduleControlsHide]);
+  const showControlsTemporarilyRef = useRef(showControlsTemporarily);
+  useEffect(() => {
+    showControlsTemporarilyRef.current = showControlsTemporarily;
+  }, [showControlsTemporarily]);
 
   useEffect(() => {
     Animated.timing(controlsOpacity, {
@@ -648,29 +712,24 @@ export default function PlayerScreen() {
       if (controlsTimerRef.current) {
         clearTimeout(controlsTimerRef.current);
       }
-      if (progressSaveTimerRef.current) {
-        clearTimeout(progressSaveTimerRef.current);
-      }
     };
   }, []);
 
+  // Periodic (non-final) save while playing: DB only, no shared state updates.
   useEffect(() => {
-    if (!recordProgressEnabled || currentTime <= 3) {
-      if (progressSaveTimerRef.current) {
-        clearTimeout(progressSaveTimerRef.current);
-        progressSaveTimerRef.current = null;
-      }
-      return;
-    }
-    if (progressSaveTimerRef.current) return;
-
-    progressSaveTimerRef.current = setTimeout(() => {
-      progressSaveTimerRef.current = null;
-      void coordinator.flush(currentTimeRef.current, durationRef.current).catch((error) => {
+    if (!recordProgressEnabled || !isPlaying) return;
+    const timer = setInterval(() => {
+      const { position, duration } = readPlaybackPosition();
+      void coordinator.flush(position, duration).catch((error) => {
         console.warn('[Player] Failed to save playback progress:', error);
       });
-    }, 2000);
-  }, [coordinator, currentTime, recordProgressEnabled]);
+    }, PLAYBACK_PROGRESS_SAVE_INTERVAL_MS);
+    progressSaveTimerRef.current = timer;
+    return () => {
+      clearInterval(timer);
+      if (progressSaveTimerRef.current === timer) progressSaveTimerRef.current = null;
+    };
+  }, [coordinator, isPlaying, readPlaybackPosition, recordProgressEnabled]);
 
   // eslint-disable-next-line react-hooks/refs -- ref 仅在手势回调中读写，渲染期不读
   const resizePanResponder = useMemo(() => PanResponder.create({
@@ -764,10 +823,11 @@ export default function PlayerScreen() {
   const nextEpisode = currentEpisodeIndex >= 0 && currentEpisodeIndex < currentSourceEpisodes.length - 1
     ? currentSourceEpisodes[currentEpisodeIndex + 1]
     : null;
+  const activeEpisodeUrl = activeEpisode?.url;
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 切集后显示控件并启动自动隐藏计时器
-    showControlsTemporarily();
-  }, [activeEpisode?.url, rawUrl, showControlsTemporarily]);
+    // 切集后显示控件并启动自动隐藏计时器；通过 ref 调用，避免播放状态变化时重新触发
+    showControlsTemporarilyRef.current();
+  }, [activeEpisodeUrl, rawUrl]);
 
   const switchingEpisodeRef = useRef(false);
   useEffect(() => {
@@ -813,12 +873,16 @@ export default function PlayerScreen() {
 
   useEffect(() => {
     const subscription = player.addListener('playToEnd', () => {
-      if (autoNextEpisodeEnabled && nextEpisode) {
-        void handlePlayEpisode(nextEpisode);
-      }
+      void (async () => {
+        const { duration } = readPlaybackPosition();
+        await flushPlaybackProgress({ position: duration, duration });
+        if (autoNextEpisodeEnabled && nextEpisode) {
+          await handlePlayEpisode(nextEpisode);
+        }
+      })();
     });
     return () => subscription.remove();
-  }, [autoNextEpisodeEnabled, handlePlayEpisode, nextEpisode, player]);
+  }, [autoNextEpisodeEnabled, flushPlaybackProgress, handlePlayEpisode, nextEpisode, player, readPlaybackPosition]);
 
   const handleDownloadEpisode = useCallback((vodName: string, episode: Episode) => {
     startDownload(vodName, episode.name, episode.url, {
@@ -883,7 +947,7 @@ export default function PlayerScreen() {
     setRetryNonce((value) => value + 1);
   }, [coordinator, flushPlaybackProgress, player]);
 
-  const playerTitleActions = (
+  const playerTitleActions = useMemo(() => (
     <View style={styles.playerActionRow}>
       <Pressable
         accessibilityRole="button"
@@ -904,17 +968,29 @@ export default function PlayerScreen() {
         <Download size={20} color={colors.text} />
       </Pressable>
     </View>
-  );
+  ), [colors.text, detail, favoriteActive, handleDownloadCurrent, handleToggleFavorite, rawUrl, siteUrl]);
+  const playbackFailed = Boolean(resolveError) || status === 'error';
+  const stateOverlayVisible = resolving || playbackFailed;
 
   return (
     <ThemedView style={styles.container}>
       <View
         style={[styles.videoShell, { height: videoHeight + insets.top, paddingTop: insets.top }]}
         onTouchStart={showControlsTemporarily}>
+        <VideoView
+          player={player}
+          nativeControls={controlsVisible && !stateOverlayVisible}
+          buttonOptions={{ showPrevious: false, showNext: false }}
+          allowsPictureInPicture={true}
+          startsPictureInPictureAutomatically={true}
+          contentFit="contain"
+          fullscreenOptions={{ enable: true, orientation: 'landscape' }}
+          style={[styles.video, { height: videoHeight }]}
+        />
         {resolving ? (
-          <View style={[styles.videoState, { height: videoHeight }]} />
-        ) : resolveError || status === 'error' ? (
-          <View style={[styles.videoState, { height: videoHeight }]}>
+          <View style={[styles.videoState, styles.videoStateOverlay, { top: insets.top, height: videoHeight }]} />
+        ) : playbackFailed ? (
+          <View style={[styles.videoState, styles.videoStateOverlay, { top: insets.top, height: videoHeight }]}>
             <ThemedText type="defaultSemiBold" style={styles.videoMessage}>
               播放失败
             </ThemedText>
@@ -926,19 +1002,8 @@ export default function PlayerScreen() {
               <ThemedText type="smallBold" style={styles.videoMessage}>重试</ThemedText>
             </Pressable>
           </View>
-        ) : (
-          <VideoView
-            player={player}
-            nativeControls={controlsVisible}
-            buttonOptions={{ showPrevious: false, showNext: false }}
-            allowsPictureInPicture={true}
-            startsPictureInPictureAutomatically={true}
-            contentFit="contain"
-            fullscreenOptions={{ enable: true, orientation: 'landscape' }}
-            style={[styles.video, { height: videoHeight }]}
-          />
-        )}
-        {!controlsVisible && !resolving && !resolveError && status !== 'error' ? (
+        ) : null}
+        {!controlsVisible && !stateOverlayVisible ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="显示播放控件"
@@ -1194,6 +1259,12 @@ const styles = StyleSheet.create({
   },
   videoMessage: {
     color: '#fff',
+  },
+  videoStateOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 1,
   },
   retryButton: {
     minWidth: 88,

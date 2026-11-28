@@ -15,6 +15,11 @@ export type PlaybackCoordinatorResult =
   | { status: 'cancelled' }
   | { status: 'error'; error: unknown };
 
+export type PlaybackFlushOptions = {
+  /** Final flush (unmount, episode switch, background, end): also refresh shared UI state. */
+  final: boolean;
+};
+
 type PlaybackAdapter = {
   pause: () => void;
   replaceAndWaitReady: (
@@ -35,7 +40,8 @@ type PlaybackCoordinatorDependencies = {
     url: string,
     positionSeconds: number,
     durationSeconds: number,
-    watchHistoryId: string | null
+    watchHistoryId: string | null,
+    options: PlaybackFlushOptions
   ) => Promise<void>;
   recordStarted: (result: PlaybackResolveResult) => Promise<string | null>;
 };
@@ -108,14 +114,19 @@ export class PlaybackCoordinator {
     }
   }
 
-  async flush(positionSeconds: number, durationSeconds: number) {
+  async flush(
+    positionSeconds: number,
+    durationSeconds: number,
+    options: Partial<PlaybackFlushOptions> = {}
+  ) {
     if (!this.activeUrl) return;
     const progress = normalizePlaybackProgress(positionSeconds, durationSeconds);
     await this.dependencies.saveProgress(
       this.activeUrl,
       progress.positionSeconds,
       progress.durationSeconds,
-      this.watchHistoryId
+      this.watchHistoryId,
+      { final: options.final ?? false }
     );
   }
 

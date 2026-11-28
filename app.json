@@ -2,7 +2,7 @@
   "expo": {
     "name": "Movie Night",
     "slug": "movie",
-    "version": "1.1.7",
+    "version": "1.1.8",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "movie",
@@ -33,7 +33,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 11,
+      "versionCode": 12,
       "package": "com.vexai.movie"
     },
     "web": {

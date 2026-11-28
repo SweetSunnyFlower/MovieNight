@@ -119,8 +119,10 @@ describe('PlaybackCoordinator', () => {
 
     await coordinator.start({ url: 'https://a/1.m3u8', autoPlay: true });
     await coordinator.flush(45, 120);
+    await coordinator.flush(120, 120, { final: true });
 
-    expect(saveProgress).toHaveBeenCalledWith('https://a/1.m3u8', 45, 120, 'watch::7');
+    expect(saveProgress).toHaveBeenNthCalledWith(1, 'https://a/1.m3u8', 45, 120, 'watch::7', { final: false });
+    expect(saveProgress).toHaveBeenNthCalledWith(2, 'https://a/1.m3u8', 120, 120, 'watch::7', { final: true });
   });
 
   it('does not record history when cancellation happens during progress loading', async () => {

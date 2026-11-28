@@ -515,6 +515,26 @@ export async function setAppSetting(db: SQLiteDatabase, key: string, value: stri
   );
 }
 
+export async function deleteAppSetting(db: SQLiteDatabase, key: string) {
+  await db.runAsync('DELETE FROM app_settings WHERE key = ?', [key]);
+}
+
+/** Keep only the `keep` most recently updated settings whose key starts with `prefix`. */
+export async function pruneAppSettingsByPrefix(db: SQLiteDatabase, prefix: string, keep: number) {
+  const pattern = `${prefix.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+  await db.runAsync(
+    `DELETE FROM app_settings
+     WHERE key LIKE ? ESCAPE '\\'
+       AND key NOT IN (
+         SELECT key FROM app_settings
+         WHERE key LIKE ? ESCAPE '\\'
+         ORDER BY updatedAt DESC, rowid DESC
+         LIMIT ?
+       )`,
+    [pattern, pattern, Math.max(0, Math.floor(keep))]
+  );
+}
+
 // ===== Site CRUD =====
 
 export async function getAllSites(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
