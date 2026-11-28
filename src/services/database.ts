@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { PREDEFINED_IPTV_SOURCES } from '@/constants/iptv';
-import { PREDEFINED_SITES } from '@/constants/sites';
+import { PREDEFINED_SITES, RETIRED_SITE_URLS } from '@/constants/sites';
 import type { DownloadRecord, DownloadRequestedState, DownloadState, DownloadType } from '@/models/download';
 import type { FavoriteInput, LiveFavoriteInput, LiveWatchHistoryInput, WatchHistoryInput } from '@/models/user-data';
 import { liveFavoriteChannelKey } from '@/utils/live-favorite';
@@ -347,6 +347,37 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
         [site.url, site.name, site.detail, site.isDefault ? 1 : 0, i === 0 ? 1 : 0]
       );
     }
+  }
+
+  // Remove retired predefined sites and move an active retired site to the
+  // first verified working fallback. Custom sites are left untouched.
+  const retiredSiteUrls = new Set<string>(RETIRED_SITE_URLS);
+  const activeSite = await db.getFirstAsync<{ id: number; url: string }>(
+    'SELECT id, url FROM sites WHERE isActive = 1 LIMIT 1'
+  );
+  if (activeSite && retiredSiteUrls.has(activeSite.url)) {
+    const fallback = PREDEFINED_SITES[0];
+    const fallbackRow = await db.getFirstAsync<{ id: number }>(
+      'SELECT id FROM sites WHERE url = ? LIMIT 1',
+      [fallback.url]
+    );
+    let fallbackId = fallbackRow?.id;
+    if (!fallbackId) {
+      const result = await db.runAsync(
+        'INSERT INTO sites (url, name, detail, isDefault, isActive) VALUES (?, ?, ?, ?, ?)',
+        [fallback.url, fallback.name, fallback.detail, fallback.isDefault ? 1 : 0, 1]
+      );
+      fallbackId = result.lastInsertRowId;
+    }
+    await db.runAsync('UPDATE sites SET isActive = 0');
+    await db.runAsync('UPDATE sites SET isActive = 1 WHERE id = ?', [fallbackId]);
+  }
+  if (RETIRED_SITE_URLS.length > 0) {
+    const placeholders = RETIRED_SITE_URLS.map(() => '?').join(', ');
+    await db.runAsync(
+      `DELETE FROM sites WHERE url IN (${placeholders}) AND isActive = 0`,
+      [...RETIRED_SITE_URLS]
+    );
   }
 
   // Seed predefined IPTV sources if table is empty
