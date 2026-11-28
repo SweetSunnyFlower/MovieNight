@@ -7,7 +7,7 @@ import {
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardAction,
@@ -90,19 +90,14 @@ export function ReleaseCard({ release }: { release: AdminRelease }) {
               onClick={() => copyValue(release.asset.url)}>
               <CopyIcon data-icon="inline-start" />
             </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              render={
-                <a
-                  href={release.asset.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label="打开 GitHub 下载地址"
-                />
-              }>
+            <a
+              href={release.asset.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="打开 GitHub 下载地址"
+              className={buttonVariants({ size: "icon-sm", variant: "ghost" })}>
               <ExternalLinkIcon data-icon="inline-start" />
-            </Button>
+            </a>
           </div>
         </div>
 

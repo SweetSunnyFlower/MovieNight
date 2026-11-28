@@ -1,4 +1,4 @@
-.PHONY: frontend build test run dev docker clean
+.PHONY: frontend build test run dev clean
 
 frontend:
 	cd frontend && npm install && npm run build
@@ -15,9 +15,6 @@ run: build
 
 dev:
 	@echo "Run 'go run ./cmd/server -config config.yaml' and 'cd frontend && npm run dev' in separate terminals."
-
-docker:
-	docker build -t movie-night-version-admin .
 
 clean:
 	rm -rf web-server frontend/dist

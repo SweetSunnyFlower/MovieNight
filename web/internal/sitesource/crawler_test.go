@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -33,8 +35,14 @@ func TestCrawlerExtractsValidatedAPIBase(t *testing.T) {
 	}))
 	defer server.Close()
 
-	crawler := New(server.URL, filepath.Join(t.TempDir(), "sources.json"), time.Hour, server.Client())
-	result, err := crawler.List(context.Background(), true)
+	crawler := New(server.URL, server.Client())
+	var progressMu sync.Mutex
+	progresses := make([]Progress, 0)
+	result, err := crawler.FetchWithProgress(context.Background(), func(progress Progress) {
+		progressMu.Lock()
+		progresses = append(progresses, progress)
+		progressMu.Unlock()
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +56,9 @@ func TestCrawlerExtractsValidatedAPIBase(t *testing.T) {
 	if item.APIBase != server.URL+"/api/provide/vod/" {
 		t.Fatalf("api base = %q", item.APIBase)
 	}
+	if len(progresses) != 2 || progresses[0].Stage != "start" || progresses[1].Completed != 1 {
+		t.Fatalf("progresses = %+v", progresses)
+	}
 }
 
 func TestParseHomepageEntriesSelectsXSection(t *testing.T) {
@@ -57,5 +68,86 @@ func TestParseHomepageEntriesSelectsXSection(t *testing.T) {
 	entries := parseHomepageEntries(content, "https://example.com", "term-5")
 	if len(entries) != 1 || entries[0].ID != "814" {
 		t.Fatalf("entries = %+v", entries)
+	}
+}
+
+func TestCrawlerRunsAtMostTenSiteChecksConcurrently(t *testing.T) {
+	const total = 12
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	reachedLimit := make(chan struct{})
+	var reachedOnce sync.Once
+	var active atomic.Int32
+	var maximum atomic.Int32
+
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			var links strings.Builder
+			links.WriteString(`<html><body><i id="term-6"></i>`)
+			for index := 0; index < total; index++ {
+				fmt.Fprintf(&links, `<a href="%s/sites/%d.html">site</a>`, server.URL, index)
+			}
+			links.WriteString(`<i id="term-5"></i></body></html>`)
+			_, _ = w.Write([]byte(links.String()))
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/sites/") {
+			current := active.Add(1)
+			for {
+				previous := maximum.Load()
+				if current <= previous || maximum.CompareAndSwap(previous, current) {
+					break
+				}
+			}
+			if current == 10 {
+				reachedOnce.Do(func() { close(reachedLimit) })
+			}
+			<-release
+			active.Add(-1)
+			fmt.Fprintf(w, `<html><head><meta name="description" content="影视采集"></head><body>
+				<h1 class="site-name">站点 %s</h1>
+				<a href="/archives/favorites/filmtelevisionresources">影视资源</a>
+				<p>%s/api/provide/vod/?ac=list</p>
+				</body></html>`, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/sites/"), ".html"), server.URL)
+			return
+		}
+		if r.URL.Path == "/api/provide/vod/" {
+			_, _ = w.Write([]byte(`{"class":[{"type_id":1,"type_name":"电影"}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	defer unblock()
+
+	crawler := New(server.URL, server.Client())
+	done := make(chan error, 1)
+	go func() {
+		_, err := crawler.Fetch(context.Background())
+		done <- err
+	}()
+
+	select {
+	case <-reachedLimit:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("crawler did not reach concurrency limit; active=%d", active.Load())
+	}
+	if got := maximum.Load(); got != 10 {
+		t.Fatalf("maximum concurrency = %d, want 10", got)
+	}
+	unblock()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("crawler did not finish")
+	}
+	if got := maximum.Load(); got > 10 {
+		t.Fatalf("maximum concurrency exceeded limit: %d", got)
 	}
 }

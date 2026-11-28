@@ -2,7 +2,7 @@ import { CopyIcon, ExternalLinkIcon, HardDriveIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -93,17 +93,12 @@ export function CachedVersionsTable({ items }: { items: CachedVersion[] }) {
                         onClick={() => copyURL(item.localUrl)}>
                         <CopyIcon data-icon="inline-start" />
                       </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        render={
-                          <a
-                            href={item.localUrl}
-                            aria-label="下载 APK"
-                          />
-                        }>
+                      <a
+                        href={item.localUrl}
+                        aria-label="下载 APK"
+                        className={buttonVariants({ size: "icon-sm", variant: "ghost" })}>
                         <ExternalLinkIcon data-icon="inline-start" />
-                      </Button>
+                      </a>
                     </div>
                   </TableCell>
                 </TableRow>

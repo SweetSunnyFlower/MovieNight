@@ -1,0 +1,8 @@
+movie.example.com {
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:8080 {
+		# SSE must be flushed immediately instead of being buffered.
+		flush_interval -1
+	}
+}

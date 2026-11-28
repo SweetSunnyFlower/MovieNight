@@ -8,8 +8,6 @@ import (
 	"html"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -18,6 +16,7 @@ import (
 
 const DefaultSourceURL = "https://www.zzzypro.com"
 const sourceURL = DefaultSourceURL
+const crawlConcurrency = 10
 
 const (
 	CategoryVideo = "video"
@@ -51,10 +50,17 @@ type Result struct {
 	Items     []Item    `json:"items"`
 }
 
+type Progress struct {
+	Stage     string `json:"stage"`
+	Total     int    `json:"total"`
+	Completed int    `json:"completed"`
+	Valid     int    `json:"valid"`
+	Invalid   int    `json:"invalid"`
+	Current   string `json:"current,omitempty"`
+}
+
 type Crawler struct {
 	baseURL      string
-	cachePath    string
-	ttl          time.Duration
 	client       *http.Client
 	category     string
 	sectionID    string
@@ -62,11 +68,11 @@ type Crawler struct {
 	mu           sync.Mutex
 }
 
-func New(baseURL, cachePath string, ttl time.Duration, client *http.Client) *Crawler {
-	return NewCategory(baseURL, CategoryVideo, cachePath, ttl, client)
+func New(baseURL string, client *http.Client) *Crawler {
+	return NewCategory(baseURL, CategoryVideo, client)
 }
 
-func NewCategory(baseURL, category, cachePath string, ttl time.Duration, client *http.Client) *Crawler {
+func NewCategory(baseURL, category string, client *http.Client) *Crawler {
 	if client == nil {
 		client = &http.Client{Timeout: 20 * time.Second}
 	}
@@ -78,8 +84,6 @@ func NewCategory(baseURL, category, cachePath string, ttl time.Duration, client 
 	}
 	return &Crawler{
 		baseURL:      strings.TrimRight(baseURL, "/"),
-		cachePath:    cachePath,
-		ttl:          ttl,
 		client:       client,
 		category:     category,
 		sectionID:    sectionID,
@@ -87,32 +91,17 @@ func NewCategory(baseURL, category, cachePath string, ttl time.Duration, client 
 	}
 }
 
-func (c *Crawler) List(ctx context.Context, refresh bool) (Result, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	cached, cacheErr := c.readCache()
-	if cacheErr == nil && !refresh && time.Since(cached.FetchedAt) < c.ttl {
-		return cached, nil
-	}
-	if cacheErr == nil && refresh && time.Since(cached.FetchedAt) < 5*time.Minute {
-		return cached, nil
-	}
-
-	result, err := c.crawl(ctx)
-	if err != nil {
-		if cacheErr == nil {
-			return cached, nil
-		}
-		return Result{}, err
-	}
-	if err := c.writeCache(result); err != nil {
-		return result, nil
-	}
-	return result, nil
+func (c *Crawler) Fetch(ctx context.Context) (Result, error) {
+	return c.FetchWithProgress(ctx, nil)
 }
 
-func (c *Crawler) crawl(ctx context.Context) (Result, error) {
+func (c *Crawler) FetchWithProgress(ctx context.Context, onProgress func(Progress)) (Result, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.crawl(ctx, onProgress)
+}
+
+func (c *Crawler) crawl(ctx context.Context, onProgress func(Progress)) (Result, error) {
 	homepage, err := c.get(ctx, c.baseURL+"/")
 	if err != nil {
 		return Result{}, fmt.Errorf("fetch zzzypro homepage: %w", err)
@@ -125,9 +114,14 @@ func (c *Crawler) crawl(ctx context.Context) (Result, error) {
 		}
 	}
 
+	if onProgress != nil {
+		onProgress(Progress{Stage: "start", Total: len(entries)})
+	}
 	items := make([]Item, len(entries))
-	sem := make(chan struct{}, 4)
+	sem := make(chan struct{}, crawlConcurrency)
 	var wg sync.WaitGroup
+	var progressMu sync.Mutex
+	completed, valid, invalid := 0, 0, 0
 	for index, entry := range entries {
 		index, entry := index, entry
 		wg.Add(1)
@@ -136,6 +130,25 @@ func (c *Crawler) crawl(ctx context.Context) (Result, error) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			items[index] = c.crawlDetail(ctx, entry)
+			if onProgress != nil {
+				progressMu.Lock()
+				completed++
+				if items[index].Valid {
+					valid++
+				} else {
+					invalid++
+				}
+				progress := Progress{
+					Stage:     "progress",
+					Total:     len(entries),
+					Completed: completed,
+					Valid:     valid,
+					Invalid:   invalid,
+					Current:   items[index].Name,
+				}
+				progressMu.Unlock()
+				onProgress(progress)
+			}
 		}()
 	}
 	wg.Wait()
@@ -322,37 +335,4 @@ func uniqueStrings(values []string) []string {
 		}
 	}
 	return result
-}
-
-func (c *Crawler) readCache() (Result, error) {
-	raw, err := os.ReadFile(c.cachePath)
-	if err != nil {
-		return Result{}, err
-	}
-	var result Result
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return Result{}, err
-	}
-	if result.FetchedAt.IsZero() {
-		return Result{}, fmt.Errorf("cache has no timestamp")
-	}
-	return result, nil
-}
-
-func (c *Crawler) writeCache(result Result) error {
-	if c.cachePath == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(c.cachePath), 0o755); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(result, "", "  ")
-	if err != nil {
-		return err
-	}
-	temp := c.cachePath + ".tmp"
-	if err := os.WriteFile(temp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temp, c.cachePath)
 }

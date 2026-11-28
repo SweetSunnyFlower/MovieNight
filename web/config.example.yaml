@@ -21,3 +21,6 @@ admin:
 
 state:
   path: "./data/state.json"
+
+database:
+  path: "./data/site-sources.db"

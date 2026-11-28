@@ -1,4 +1,11 @@
-import type { AdminRelease, CacheState, Session } from "@/types"
+import type {
+  AdminRelease,
+  CacheState,
+  Session,
+  SiteSourceCategory,
+  SiteSourceItem,
+  SiteSourceResult,
+} from "@/types"
 
 export class ApiError extends Error {
   status: number
@@ -41,6 +48,22 @@ export const adminApi = {
   logout: () =>
     request<{ ok: boolean }>("/api/admin/logout", { method: "POST" }),
   release: () => request<AdminRelease>("/api/admin/release"),
+  siteSources: (category: SiteSourceCategory, refresh = false) =>
+    request<SiteSourceResult>(`/api/site-sources?category=${category}${refresh ? "&refresh=1" : ""}`),
+  siteSourceSyncUrl: (category: SiteSourceCategory) =>
+    `/api/admin/site-sources/sync-stream?category=${encodeURIComponent(category)}`,
+  createSiteSource: (item: Omit<SiteSourceItem, "id" | "error"> & { category: SiteSourceCategory }) =>
+    request<SiteSourceItem>("/api/admin/site-sources", {
+      method: "POST",
+      body: JSON.stringify(item),
+    }),
+  updateSiteSource: (id: string, item: Omit<SiteSourceItem, "id" | "error"> & { category: SiteSourceCategory }) =>
+    request<{ ok: boolean }>(`/api/admin/site-sources/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(item),
+    }),
+  deleteSiteSource: (id: string) =>
+    request<{ ok: boolean }>(`/api/admin/site-sources/${id}`, { method: "DELETE" }),
   retryCache: () =>
     request<CacheState>("/api/admin/cache/retry", { method: "POST" }),
   setForceUpdate: (enabled: boolean) =>

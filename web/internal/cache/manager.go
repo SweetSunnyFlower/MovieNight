@@ -79,13 +79,17 @@ func (m *Manager) Status(version string, asset github.Asset) State {
 	key := jobKey(version, asset.Name)
 	m.mu.Lock()
 	current, hasJob := m.jobs[key]
+	var currentState State
+	if hasJob {
+		currentState = current.state
+	}
 	m.mu.Unlock()
 
 	if valid, info := m.localState(version, asset); valid {
 		return info
 	}
 	if hasJob {
-		return current.state
+		return currentState
 	}
 	return State{
 		Version:    version,

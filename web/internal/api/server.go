@@ -2,11 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +26,7 @@ type Server struct {
 	state       *state.Store
 	sessions    *auth.SessionManager
 	siteSources map[string]*sitesource.Crawler
+	siteStore   *sitesource.Store
 	frontend    fs.FS
 }
 
@@ -32,6 +36,7 @@ func New(
 	stateStore *state.Store,
 	sessions *auth.SessionManager,
 	siteSources map[string]*sitesource.Crawler,
+	siteStore *sitesource.Store,
 	frontend fs.FS,
 ) *Server {
 	return &Server{
@@ -40,6 +45,7 @@ func New(
 		state:       stateStore,
 		sessions:    sessions,
 		siteSources: siteSources,
+		siteStore:   siteStore,
 		frontend:    frontend,
 	}
 }
@@ -48,6 +54,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/app/version", s.publicVersion)
 	mux.HandleFunc("/api/site-sources", s.publicSiteSources)
+	mux.Handle("/api/admin/site-sources", s.requireAdmin(http.HandlerFunc(s.adminSiteSources)))
+	mux.Handle("/api/admin/site-sources/sync-stream", s.requireAdmin(http.HandlerFunc(s.adminSiteSourcesStream)))
+	mux.Handle("/api/admin/site-sources/", s.requireAdmin(http.HandlerFunc(s.adminSiteSourceItem)))
 	mux.HandleFunc("/api/admin/login", s.adminLogin)
 	mux.HandleFunc("/api/admin/logout", s.adminLogout)
 	mux.Handle("/api/admin/session", s.requireAdmin(http.HandlerFunc(s.adminSession)))
@@ -64,8 +73,8 @@ func (s *Server) publicSiteSources(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w)
 		return
 	}
-	if s.siteSources == nil {
-		writeError(w, http.StatusServiceUnavailable, "站点抓取服务未启用")
+	if s.siteStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "站点数据库未启用")
 		return
 	}
 	category := r.URL.Query().Get("category")
@@ -77,12 +86,307 @@ func (s *Server) publicSiteSources(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "未知站点分类")
 		return
 	}
-	result, err := source.List(r.Context(), r.URL.Query().Get("refresh") == "1")
+	if r.URL.Query().Get("refresh") == "1" {
+		if source == nil {
+			writeError(w, http.StatusServiceUnavailable, "站点抓取服务未启用")
+			return
+		}
+		result, err := source.Fetch(r.Context())
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "抓取资源站失败")
+			return
+		}
+		if err := s.siteStore.Sync(r.Context(), category, result.Items); err != nil {
+			writeError(w, http.StatusInternalServerError, "保存站点数据失败")
+			return
+		}
+	}
+	records, err := s.siteStore.List(r.Context(), category)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "抓取资源站失败")
+		writeError(w, http.StatusInternalServerError, "读取站点数据失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, buildSiteSourceResult(category, records))
+}
+
+type siteSourceItem struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	RootURL     string `json:"rootUrl"`
+	APIBase     string `json:"apiBase"`
+	Description string `json:"description"`
+	Valid       bool   `json:"valid"`
+	Error       string `json:"error,omitempty"`
+}
+
+type siteSourceResponse struct {
+	Category  string           `json:"category"`
+	Source    string           `json:"source"`
+	FetchedAt string           `json:"fetchedAt"`
+	Items     []siteSourceItem `json:"items"`
+}
+
+func buildSiteSourceResult(category string, records []sitesource.Record) siteSourceResponse {
+	items := make([]siteSourceItem, 0, len(records))
+	var latest int64
+	for _, record := range records {
+		if record.UpdatedAt > latest {
+			latest = record.UpdatedAt
+		}
+		items = append(items, siteSourceItem{
+			ID:          strconv.FormatInt(record.ID, 10),
+			Name:        record.Name,
+			RootURL:     record.RootURL,
+			APIBase:     record.APIBase,
+			Description: record.Description,
+			Valid:       record.Valid,
+			Error:       record.Error,
+		})
+	}
+	result := siteSourceResponse{
+		Category: category,
+		Source:   sitesource.DefaultSourceURL,
+		Items:    items,
+	}
+	if latest > 0 {
+		result.FetchedAt = time.Unix(latest, 0).UTC().Format(time.RFC3339)
+	}
+	return result
+}
+
+type siteSourceMutation struct {
+	Category    string `json:"category"`
+	Name        string `json:"name"`
+	RootURL     string `json:"rootUrl"`
+	APIBase     string `json:"apiBase"`
+	Description string `json:"description"`
+	Valid       bool   `json:"valid"`
+}
+
+func (s *Server) adminSiteSources(w http.ResponseWriter, r *http.Request) {
+	if s.siteStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "站点数据库未启用")
+		return
+	}
+	if r.Method == http.MethodGet {
+		category := r.URL.Query().Get("category")
+		if category == "" {
+			category = sitesource.CategoryVideo
+		}
+		records, err := s.siteStore.List(r.Context(), category)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "读取站点数据失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, buildSiteSourceResult(category, records))
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var body siteSourceMutation
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body) != nil {
+		writeError(w, http.StatusBadRequest, "请求格式无效")
+		return
+	}
+	if !validCategory(body.Category) || strings.TrimSpace(body.Name) == "" || strings.TrimSpace(body.APIBase) == "" {
+		writeError(w, http.StatusBadRequest, "分类、名称和 API 地址不能为空")
+		return
+	}
+	record, err := s.siteStore.Create(r.Context(), sitesource.Record{
+		Category:    body.Category,
+		Name:        strings.TrimSpace(body.Name),
+		RootURL:     strings.TrimSpace(body.RootURL),
+		APIBase:     strings.TrimSpace(body.APIBase),
+		Description: strings.TrimSpace(body.Description),
+		Valid:       body.Valid,
+	})
+	if err != nil {
+		writeError(w, http.StatusConflict, "站点已存在或保存失败")
+		return
+	}
+	writeJSON(w, http.StatusCreated, record)
+}
+
+type siteSourceStreamStart struct {
+	Category string `json:"category"`
+	Total    int    `json:"total"`
+}
+
+type siteSourceStreamSaving struct {
+	Count int `json:"count"`
+}
+
+type siteSourceStreamDone struct {
+	Total   int `json:"total"`
+	Valid   int `json:"valid"`
+	Invalid int `json:"invalid"`
+	Items   int `json:"items"`
+}
+
+func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	category := r.URL.Query().Get("category")
+	if category == "" {
+		category = sitesource.CategoryVideo
+	}
+	if !validCategory(category) {
+		writeError(w, http.StatusBadRequest, "未知站点分类")
+		return
+	}
+	source := s.siteSources[category]
+	if source == nil {
+		writeError(w, http.StatusServiceUnavailable, "站点抓取服务未启用")
+		return
+	}
+	if s.siteStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "站点数据库未启用")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "服务器不支持流式响应")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	type crawlResult struct {
+		result sitesource.Result
+		err    error
+	}
+	progressCh := make(chan sitesource.Progress)
+	resultCh := make(chan crawlResult, 1)
+	go func() {
+		result, err := source.FetchWithProgress(r.Context(), func(progress sitesource.Progress) {
+			select {
+			case progressCh <- progress:
+			case <-r.Context().Done():
+			}
+		})
+		select {
+		case resultCh <- crawlResult{result: result, err: err}:
+		case <-r.Context().Done():
+		}
+	}()
+
+	lastProgress := sitesource.Progress{}
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case progress := <-progressCh:
+			lastProgress = progress
+			if progress.Stage == "start" {
+				if err := writeSSEEvent(w, "start", siteSourceStreamStart{
+					Category: category,
+					Total:    progress.Total,
+				}); err != nil {
+					return
+				}
+			} else if err := writeSSEEvent(w, "progress", progress); err != nil {
+				return
+			}
+			flusher.Flush()
+		case crawl := <-resultCh:
+			if crawl.err != nil {
+				_ = writeSSEEvent(w, "error", map[string]string{"message": "抓取资源站失败"})
+				flusher.Flush()
+				return
+			}
+			if err := writeSSEEvent(w, "saving", siteSourceStreamSaving{Count: len(crawl.result.Items)}); err != nil {
+				return
+			}
+			flusher.Flush()
+			if err := s.siteStore.Sync(r.Context(), category, crawl.result.Items); err != nil {
+				_ = writeSSEEvent(w, "error", map[string]string{"message": "保存站点数据失败"})
+				flusher.Flush()
+				return
+			}
+			if err := writeSSEEvent(w, "done", siteSourceStreamDone{
+				Total:   lastProgress.Total,
+				Valid:   lastProgress.Valid,
+				Invalid: lastProgress.Invalid,
+				Items:   len(crawl.result.Items),
+			}); err != nil {
+				return
+			}
+			flusher.Flush()
+			return
+		case <-heartbeat.C:
+			if _, err := io.WriteString(w, ": keep-alive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func writeSSEEvent(w io.Writer, event string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+	return err
+}
+
+func (s *Server) adminSiteSourceItem(w http.ResponseWriter, r *http.Request) {
+	if s.siteStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "站点数据库未启用")
+		return
+	}
+	id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/api/admin/site-sources/"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "站点 ID 无效")
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		var body siteSourceMutation
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body) != nil {
+			writeError(w, http.StatusBadRequest, "请求格式无效")
+			return
+		}
+		if strings.TrimSpace(body.Name) == "" || strings.TrimSpace(body.APIBase) == "" {
+			writeError(w, http.StatusBadRequest, "名称和 API 地址不能为空")
+			return
+		}
+		if err := s.siteStore.Update(r.Context(), id, sitesource.Record{
+			Name:        strings.TrimSpace(body.Name),
+			RootURL:     strings.TrimSpace(body.RootURL),
+			APIBase:     strings.TrimSpace(body.APIBase),
+			Description: strings.TrimSpace(body.Description),
+			Valid:       body.Valid,
+		}); err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case http.MethodDelete:
+		if err := s.siteStore.Delete(r.Context(), id); err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	default:
+		methodNotAllowed(w)
+	}
+}
+
+func validCategory(value string) bool {
+	return value == sitesource.CategoryVideo || value == sitesource.CategoryX
 }
 
 type appVersionResponse struct {

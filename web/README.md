@@ -2,8 +2,14 @@
 
 Go 服务提供 App 版本接口、GitHub Release APK 异步缓存和 React 管理后台。
 
-额外接口 `GET /api/site-sources?refresh=1` 会从站长资源站 Pro 抓取影视资源站，
-验证 CMS JSON 接口，并将结果缓存到 `data/site-sources.json` 12 小时。
+额外接口 `GET /api/site-sources?refresh=1` 会从站长资源站 Pro 抓取影视与 X 站资源，
+验证 CMS JSON 接口并写入 `data/site-sources.db`。普通读取始终来自 SQLite，
+不再使用 12 小时文件缓存。
+
+管理后台通过管理接口
+`GET /api/admin/site-sources/sync-stream?category=video|x` 执行同步。该接口使用
+Server-Sent Events 实时返回 `start`、`progress`、`saving`、`done` 或 `error`
+事件。抓取阶段最多同时验证 10 个站点，避免对来源站和资源接口产生突发连接压力。
 
 ## 配置
 
@@ -42,13 +48,60 @@ make build
 
 部署至少需要 `web-server`、`config.yaml` 和可写的 `data/` 目录。
 
-也可以构建 Docker 镜像：
+### PM2 与自动部署
+
+项目提供了 [ecosystem.config.cjs](./ecosystem.config.cjs) 和 [deploy.sh](./deploy.sh)。
+PM2 应用名称为 `movie-night-admin`，运行当前目录下的 `web-server`。
+
+首次部署：
 
 ```bash
-make docker
-docker run --rm -p 8080:8080 \
-  -e SESSION_SECRET='at-least-32-random-characters' \
-  -v "$PWD/data:/app/data" \
-  -v "$PWD/config.yaml:/app/config.yaml:ro" \
-  movie-night-version-admin
+cp config.example.yaml config.yaml
+cp Caddyfile.example /etc/caddy/Caddyfile  # 先替换其中的域名
+chmod 600 config.yaml
+
+export SESSION_SECRET='at-least-32-random-characters'
+export GITHUB_TOKEN='optional-token-for-higher-rate-limit'
+
+npm install -g pm2
+pm2 startup
+# 执行 pm2 startup 输出的 sudo 命令
+
+./deploy.sh
 ```
+
+后续每次发布只需执行：
+
+```bash
+./deploy.sh
+```
+
+脚本会依次执行 `npm ci`、构建前端、构建 Go `web-server`、通过 PM2
+`startOrReload` 重启 `movie-night-admin`，最后执行 `pm2 save`。构建失败时不会覆盖
+当前正在运行的二进制。已经安装依赖并想跳过 `npm ci` 时，可执行：
+
+```bash
+SKIP_NPM_INSTALL=1 ./deploy.sh
+```
+
+PM2 重载时使用当前 shell 环境，因此 `SESSION_SECRET` 和可选的 `GITHUB_TOKEN`
+需要在执行脚本的终端中设置。自定义配置文件位置可使用
+`CONFIG_FILE=/path/to/config.yaml ./deploy.sh`。
+
+### Caddy 反向代理
+
+如果使用 Caddy 反向代理该服务，参考 [Caddyfile.example](./Caddyfile.example)。
+其中 `flush_interval -1` 会关闭反向代理缓冲，让 SSE 进度即时到达浏览器：
+
+```caddyfile
+movie.example.com {
+    encode zstd gzip
+
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}
+```
+
+修改后执行 `caddy validate --config /etc/caddy/Caddyfile` 和
+`systemctl reload caddy`。

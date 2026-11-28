@@ -1,4 +1,6 @@
 web-server
+.web-server.next
 data/
+logs/
 config.yaml
 config.local.yaml

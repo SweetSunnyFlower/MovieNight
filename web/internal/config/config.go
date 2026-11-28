@@ -11,11 +11,12 @@ import (
 )
 
 type Config struct {
-	Server ServerConfig `yaml:"server"`
-	GitHub GitHubConfig `yaml:"github"`
-	Cache  CacheConfig  `yaml:"cache"`
-	Admin  AdminConfig  `yaml:"admin"`
-	State  StateConfig  `yaml:"state"`
+	Server   ServerConfig   `yaml:"server"`
+	GitHub   GitHubConfig   `yaml:"github"`
+	Cache    CacheConfig    `yaml:"cache"`
+	Admin    AdminConfig    `yaml:"admin"`
+	State    StateConfig    `yaml:"state"`
+	Database DatabaseConfig `yaml:"database"`
 }
 
 type ServerConfig struct {
@@ -44,6 +45,10 @@ type AdminConfig struct {
 }
 
 type StateConfig struct {
+	Path string `yaml:"path"`
+}
+
+type DatabaseConfig struct {
 	Path string `yaml:"path"`
 }
 
@@ -132,6 +137,9 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.State.Path == "" {
 		cfg.State.Path = "./data/state.json"
+	}
+	if cfg.Database.Path == "" {
+		cfg.Database.Path = "./data/site-sources.db"
 	}
 }
 

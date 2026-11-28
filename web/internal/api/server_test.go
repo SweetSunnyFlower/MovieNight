@@ -1,11 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -14,6 +17,7 @@ import (
 	"movie-night/web/internal/auth"
 	"movie-night/web/internal/cache"
 	"movie-night/web/internal/github"
+	"movie-night/web/internal/sitesource"
 	"movie-night/web/internal/state"
 )
 
@@ -40,7 +44,7 @@ func TestPublicVersionAndAdminFlow(t *testing.T) {
 	cacheManager := cache.NewManager(t.TempDir(), "https://movie.example.com", 3, time.Minute, githubServer.Client())
 	sessions := auth.NewSessionManager([]byte("01234567890123456789012345678901"), time.Hour, false, "admin", "secret")
 	frontend := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>admin</html>")}}
-	handler := New(releases, cacheManager, stateStore, sessions, nil, fs.FS(frontend)).Handler()
+	handler := New(releases, cacheManager, stateStore, sessions, nil, nil, fs.FS(frontend)).Handler()
 
 	response := perform(handler, http.MethodGet, "/api/app/version", "", nil)
 	if response.Code != http.StatusOK {
@@ -124,6 +128,95 @@ func TestPublicVersionAndAdminFlow(t *testing.T) {
 	response = perform(handler, http.MethodGet, "/api/unknown", "", nil)
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("unknown API status = %d", response.Code)
+	}
+}
+
+func TestAdminSiteSourcesStreamReportsProgressAndPersistsRows(t *testing.T) {
+	var sourceServer *httptest.Server
+	sourceServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprintf(w, `<html><body><i id="term-6"></i>
+				<a href="%s/sites/760.html">site</a>
+				<i id="term-5"></i></body></html>`, sourceServer.URL)
+		case "/sites/760.html":
+			fmt.Fprintf(w, `<html><head><meta name="description" content="影视采集"></head><body>
+				<h1 class="site-name h3 my-3">巨量资源</h1>
+				<a href="/archives/favorites/filmtelevisionresources">影视资源</a>
+				<p>%s/api/provide/vod/?ac=list</p>
+				</body></html>`, sourceServer.URL)
+		case "/api/provide/vod/":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"class":[{"type_id":1,"type_name":"电影"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer sourceServer.Close()
+
+	crawler := sitesource.NewCategory(sourceServer.URL, sitesource.CategoryVideo, sourceServer.Client())
+	store, err := sitesource.OpenStore(filepath.Join(t.TempDir(), "sources.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	sessions := auth.NewSessionManager([]byte("01234567890123456789012345678901"), time.Hour, false, "admin", "secret")
+	server := New(
+		nil,
+		nil,
+		nil,
+		sessions,
+		map[string]*sitesource.Crawler{sitesource.CategoryVideo: crawler},
+		store,
+		fs.FS(fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>admin</html>")}}),
+	)
+	handler := server.Handler()
+
+	login := perform(handler, http.MethodPost, "/api/admin/login", `{"username":"admin","password":"secret"}`, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login status = %d body=%s", login.Code, login.Body.String())
+	}
+	cookies := login.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("login did not set cookie")
+	}
+
+	response := perform(
+		handler,
+		http.MethodGet,
+		"/api/admin/site-sources/sync-stream?category=video",
+		"",
+		cookies[0],
+	)
+	if response.Code != http.StatusOK {
+		t.Fatalf("stream status = %d body=%s", response.Code, response.Body.String())
+	}
+	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/event-stream") {
+		t.Fatalf("content type = %q", contentType)
+	}
+	body := response.Body.String()
+	for _, expected := range []string{
+		"event: start",
+		`"total":1`,
+		"event: progress",
+		`"completed":1`,
+		`"current":"巨量资源"`,
+		"event: saving",
+		"event: done",
+		`"valid":1`,
+	} {
+		if !strings.Contains(body, expected) {
+			t.Fatalf("stream body missing %q:\n%s", expected, body)
+		}
+	}
+
+	records, err := store.List(context.Background(), sitesource.CategoryVideo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Name != "巨量资源" || !records[0].Valid {
+		t.Fatalf("persisted records = %+v", records)
 	}
 }
 

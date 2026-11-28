@@ -38,3 +38,22 @@ export type AdminRelease = {
 export type Session = {
   username: string
 }
+
+export type SiteSourceCategory = "video" | "x"
+
+export type SiteSourceItem = {
+  id: string
+  name: string
+  rootUrl: string
+  apiBase: string
+  description: string
+  valid: boolean
+  error?: string
+}
+
+export type SiteSourceResult = {
+  category: SiteSourceCategory
+  source: string
+  fetchedAt: string
+  items: SiteSourceItem[]
+}

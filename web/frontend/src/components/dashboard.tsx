@@ -12,6 +12,7 @@ import { CacheCard } from "@/components/cache-card"
 import { CachedVersionsTable } from "@/components/cached-versions-table"
 import { ForceUpdateCard } from "@/components/force-update-card"
 import { ReleaseCard } from "@/components/release-card"
+import { SiteSourcesPanel } from "@/components/site-sources-panel"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -23,6 +24,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ApiError, adminApi } from "@/lib/api"
 import { formatDate } from "@/lib/format"
 import type { AdminRelease } from "@/types"
@@ -155,57 +157,68 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
       </header>
 
       <main className="mx-auto flex max-w-7xl flex-col gap-6 px-5 py-8 lg:px-8">
-        <section className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
-          <div className="flex flex-col gap-2">
-            <h1 className="text-3xl font-semibold tracking-tight">
-              版本发布与 APK 缓存
-            </h1>
-            <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
-              管理 App 当前可见的 GitHub Release、服务器 APK 缓存和强制更新状态。
-            </p>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <ActivityIcon />
-            {lastLoadedAt ? `最近刷新 ${formatDate(lastLoadedAt.toISOString())}` : "正在连接服务"}
-          </div>
-        </section>
-
-        {error ? (
-          <Alert variant="destructive">
-            <AlertTitle>加载失败</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-
-        {loading && !release ? (
-          <DashboardSkeleton />
-        ) : release ? (
-          <>
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,0.75fr)]">
-              <ReleaseCard release={release} />
-              <div className="flex flex-col gap-6">
-                <CacheCard release={release} retrying={retrying} onRetry={retryCache} />
-                <ForceUpdateCard
-                  version={release.version}
-                  enabled={release.forceUpdate}
-                  pending={forcePending}
-                  onChange={(enabled) => void toggleForce(enabled)}
-                />
+        <Tabs defaultValue="release" className="gap-6">
+          <TabsList variant="line" className="w-full justify-start border-b">
+            <TabsTrigger value="release">版本发布</TabsTrigger>
+            <TabsTrigger value="sites">站点数据</TabsTrigger>
+          </TabsList>
+          <TabsContent value="release" className="flex flex-col gap-6">
+            <section className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+              <div className="flex flex-col gap-2">
+                <h1 className="text-3xl font-semibold tracking-tight">
+                  版本发布与 APK 缓存
+                </h1>
+                <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
+                  管理 App 当前可见的 GitHub Release、服务器 APK 缓存和强制更新状态。
+                </p>
               </div>
-            </div>
-            <CachedVersionsTable items={release.recent} />
-          </>
-        ) : (
-          <Card>
-            <CardHeader>
-              <CardTitle>暂无版本数据</CardTitle>
-              <CardDescription>请确认 GitHub 配置和服务网络状态。</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Button onClick={() => void loadRelease()}>重新加载</Button>
-            </CardContent>
-          </Card>
-        )}
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <ActivityIcon />
+                {lastLoadedAt ? `最近刷新 ${formatDate(lastLoadedAt.toISOString())}` : "正在连接服务"}
+              </div>
+            </section>
+
+            {error ? (
+              <Alert variant="destructive">
+                <AlertTitle>加载失败</AlertTitle>
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
+
+            {loading && !release ? (
+              <DashboardSkeleton />
+            ) : release ? (
+              <>
+                <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,0.75fr)]">
+                  <ReleaseCard release={release} />
+                  <div className="flex flex-col gap-6">
+                    <CacheCard release={release} retrying={retrying} onRetry={retryCache} />
+                    <ForceUpdateCard
+                      version={release.version}
+                      enabled={release.forceUpdate}
+                      pending={forcePending}
+                      onChange={(enabled) => void toggleForce(enabled)}
+                    />
+                  </div>
+                </div>
+                <CachedVersionsTable items={release.recent} />
+              </>
+            ) : (
+              <Card>
+                <CardHeader>
+                  <CardTitle>暂无版本数据</CardTitle>
+                  <CardDescription>请确认 GitHub 配置和服务网络状态。</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Button onClick={() => void loadRelease()}>重新加载</Button>
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+          <TabsContent value="sites">
+            <SiteSourcesPanel />
+          </TabsContent>
+        </Tabs>
       </main>
     </div>
   )

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -55,23 +54,23 @@ func main() {
 		&http.Client{},
 	)
 	sourceClient := &http.Client{Timeout: 30 * time.Second}
-	sourceDir := filepath.Dir(cfg.State.Path)
 	siteSources := map[string]*sitesource.Crawler{
 		sitesource.CategoryVideo: sitesource.NewCategory(
 			sitesource.DefaultSourceURL,
 			sitesource.CategoryVideo,
-			filepath.Join(sourceDir, "site-sources-video.json"),
-			12*time.Hour,
 			sourceClient,
 		),
 		sitesource.CategoryX: sitesource.NewCategory(
 			sitesource.DefaultSourceURL,
 			sitesource.CategoryX,
-			filepath.Join(sourceDir, "site-sources-x.json"),
-			12*time.Hour,
 			sourceClient,
 		),
 	}
+	siteStore, err := sitesource.OpenStore(cfg.Database.Path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer siteStore.Close()
 	sessions := auth.NewSessionManager(
 		cfg.SessionSecret,
 		cfg.SessionTTL,
@@ -79,7 +78,7 @@ func main() {
 		cfg.Admin.Username,
 		cfg.Admin.Password,
 	)
-	server := api.New(releaseClient, cacheManager, stateStore, sessions, siteSources, frontend)
+	server := api.New(releaseClient, cacheManager, stateStore, sessions, siteSources, siteStore, frontend)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Server.Listen,
