@@ -1,3 +1,5 @@
+import type { AppSpace } from '@/models/space';
+
 export interface CmsSite {
   id: number;
   url: string;
@@ -5,7 +7,8 @@ export interface CmsSite {
   detail: string;
   isDefault: boolean;
   isActive: boolean;
+  space: AppSpace;
   createdAt: number;
 }
 
-export type CmsSiteInput = Omit<CmsSite, 'id' | 'isActive' | 'createdAt'>;
+export type CmsSiteInput = Omit<CmsSite, 'id' | 'isActive' | 'space' | 'createdAt'>;

@@ -1,12 +1,15 @@
+import type { AppSpace } from '@/models/space';
+
 export interface IptvSource {
   id: number;
   url: string;
   name: string;
   isActive: boolean;
+  space: AppSpace;
   createdAt: number;
 }
 
-export type IptvSourceInput = Omit<IptvSource, 'id' | 'isActive' | 'createdAt'>;
+export type IptvSourceInput = Omit<IptvSource, 'id' | 'isActive' | 'space' | 'createdAt'>;
 
 export interface IptvChannel {
   name: string;

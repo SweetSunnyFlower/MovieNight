@@ -2,28 +2,31 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { PREDEFINED_IPTV_SOURCES } from '@/constants/iptv';
 import { PREDEFINED_SITES, RETIRED_SITE_URLS } from '@/constants/sites';
 import type { DownloadRecord, DownloadRequestedState, DownloadState, DownloadType } from '@/models/download';
+import type { AppSpace } from '@/models/space';
 import type { FavoriteInput, LiveFavoriteInput, LiveWatchHistoryInput, WatchHistoryInput } from '@/models/user-data';
+import { getCurrentSpace } from '@/services/space-state';
 import { liveFavoriteChannelKey } from '@/utils/live-favorite';
+import { scopedSpaceId } from '@/utils/space';
 import { stableWatchHistoryId } from '@/utils/watch-history';
 
-function favoriteId(siteUrl: string, vodId: number) {
-  return `${siteUrl}::${vodId}`;
+function favoriteId(siteUrl: string, vodId: number, space: AppSpace) {
+  return scopedSpaceId(space, `${siteUrl}::${vodId}`);
 }
 
-export function liveFavoriteId(input: LiveFavoriteInput) {
-  return `live-fav::${input.kind}::${liveFavoriteChannelKey(input.kind, input.channelId, input.channelUrl)}`;
+export function liveFavoriteId(input: LiveFavoriteInput, space: AppSpace = getCurrentSpace()) {
+  return scopedSpaceId(space, `live-fav::${input.kind}::${liveFavoriteChannelKey(input.kind, input.channelId, input.channelUrl)}`);
 }
 
-function liveHistoryId(input: LiveWatchHistoryInput) {
-  return `live-hist::${input.kind}::${liveFavoriteChannelKey(input.kind, input.channelId, input.channelUrl)}`;
+function liveHistoryId(input: LiveWatchHistoryInput, space: AppSpace) {
+  return scopedSpaceId(space, `live-hist::${input.kind}::${liveFavoriteChannelKey(input.kind, input.channelId, input.channelUrl)}`);
 }
 
 function normalizeKeyword(keyword: string) {
   return keyword.trim().toLowerCase();
 }
 
-function searchHistoryId(siteUrl: string, keyword: string) {
-  return `${siteUrl}::${normalizeKeyword(keyword)}`;
+function searchHistoryId(siteUrl: string, keyword: string, space: AppSpace) {
+  return scopedSpaceId(space, `${siteUrl}::${normalizeKeyword(keyword)}`);
 }
 
 type DownloadRow = Omit<DownloadRecord, 'state' | 'downloadType' | 'requestedState'> & {
@@ -34,6 +37,7 @@ type DownloadRow = Omit<DownloadRecord, 'state' | 'downloadType' | 'requestedSta
 
 type InsertDownloadInput = {
   id: string;
+  space?: AppSpace;
   vodName: string;
   episodeName: string;
   url: string;
@@ -78,6 +82,7 @@ function normalizeDownloadState(value?: string | null): DownloadState {
 function normalizeDownloadRow(row: DownloadRow): DownloadRecord {
   return {
     ...row,
+    space: row.space === 'hidden' ? 'hidden' : 'normal',
     state: normalizeDownloadState(row.state),
     downloadType: normalizeDownloadType(row.downloadType),
     requestedState: normalizeRequestedState(row.requestedState),
@@ -98,6 +103,70 @@ async function ensureColumn(db: SQLiteDatabase, table: string, column: string, d
   if (existingColumns.has(column)) return;
   await db.execAsync(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   existingColumns.add(column);
+}
+
+async function migrateFavoriteVodsSpace(db: SQLiteDatabase) {
+  const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(favorite_vods)');
+  if (columns.some((column) => column.name === 'space')) return;
+
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`
+      ALTER TABLE favorite_vods RENAME TO favorite_vods_legacy;
+      CREATE TABLE favorite_vods (
+        id TEXT PRIMARY KEY,
+        space TEXT NOT NULL DEFAULT 'normal',
+        siteUrl TEXT NOT NULL,
+        detailUrl TEXT NOT NULL DEFAULT '',
+        vodId INTEGER NOT NULL,
+        vodName TEXT NOT NULL,
+        vodPic TEXT NOT NULL DEFAULT '',
+        vodYear TEXT NOT NULL DEFAULT '',
+        vodArea TEXT NOT NULL DEFAULT '',
+        vodRemarks TEXT NOT NULL DEFAULT '',
+        typeName TEXT NOT NULL DEFAULT '',
+        createdAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+        updatedAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+        UNIQUE(space, siteUrl, vodId)
+      );
+      INSERT INTO favorite_vods (
+        id, space, siteUrl, detailUrl, vodId, vodName, vodPic, vodYear, vodArea, vodRemarks, typeName, createdAt, updatedAt
+      )
+      SELECT
+        id, 'normal', siteUrl, detailUrl, vodId, vodName, vodPic, vodYear, vodArea, vodRemarks, typeName, createdAt, updatedAt
+      FROM favorite_vods_legacy;
+      DROP TABLE favorite_vods_legacy;
+    `);
+  });
+}
+
+async function migrateSearchHistorySpace(db: SQLiteDatabase) {
+  const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(search_history)');
+  if (columns.some((column) => column.name === 'space')) return;
+
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`
+      ALTER TABLE search_history RENAME TO search_history_legacy;
+      CREATE TABLE search_history (
+        id TEXT PRIMARY KEY,
+        space TEXT NOT NULL DEFAULT 'normal',
+        keyword TEXT NOT NULL,
+        normalizedKeyword TEXT NOT NULL,
+        siteUrl TEXT NOT NULL,
+        siteName TEXT NOT NULL DEFAULT '',
+        resultCount INTEGER NOT NULL DEFAULT 0,
+        createdAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+        updatedAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+        UNIQUE(space, siteUrl, normalizedKeyword)
+      );
+      INSERT INTO search_history (
+        id, space, keyword, normalizedKeyword, siteUrl, siteName, resultCount, createdAt, updatedAt
+      )
+      SELECT
+        id, 'normal', keyword, normalizedKeyword, siteUrl, siteName, resultCount, createdAt, updatedAt
+      FROM search_history_legacy;
+      DROP TABLE search_history_legacy;
+    `);
+  });
 }
 
 async function migrateIptvLibraryFts(db: SQLiteDatabase) {
@@ -148,6 +217,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
       detail TEXT NOT NULL DEFAULT '',
       isDefault INTEGER NOT NULL DEFAULT 0,
       isActive INTEGER NOT NULL DEFAULT 0,
+      space TEXT NOT NULL DEFAULT 'normal',
       createdAt INTEGER NOT NULL DEFAULT (strftime('%s','now'))
     );
     CREATE TABLE IF NOT EXISTS iptv_sources (
@@ -155,6 +225,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
       url TEXT NOT NULL,
       name TEXT NOT NULL,
       isActive INTEGER NOT NULL DEFAULT 0,
+      space TEXT NOT NULL DEFAULT 'normal',
       createdAt INTEGER NOT NULL DEFAULT (strftime('%s','now'))
     );
     CREATE TABLE IF NOT EXISTS iptv_library_meta (
@@ -206,6 +277,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     );
     CREATE TABLE IF NOT EXISTS downloads (
       id TEXT PRIMARY KEY,
+      space TEXT NOT NULL DEFAULT 'normal',
       vodName TEXT NOT NULL,
       episodeName TEXT NOT NULL,
       url TEXT NOT NULL,
@@ -218,6 +290,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     );
     CREATE TABLE IF NOT EXISTS favorite_vods (
       id TEXT PRIMARY KEY,
+      space TEXT NOT NULL DEFAULT 'normal',
       siteUrl TEXT NOT NULL,
       detailUrl TEXT NOT NULL DEFAULT '',
       vodId INTEGER NOT NULL,
@@ -229,10 +302,11 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
       typeName TEXT NOT NULL DEFAULT '',
       createdAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
       updatedAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
-      UNIQUE(siteUrl, vodId)
+      UNIQUE(space, siteUrl, vodId)
     );
     CREATE TABLE IF NOT EXISTS search_history (
       id TEXT PRIMARY KEY,
+      space TEXT NOT NULL DEFAULT 'normal',
       keyword TEXT NOT NULL,
       normalizedKeyword TEXT NOT NULL,
       siteUrl TEXT NOT NULL,
@@ -240,10 +314,11 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
       resultCount INTEGER NOT NULL DEFAULT 0,
       createdAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
       updatedAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
-      UNIQUE(siteUrl, normalizedKeyword)
+      UNIQUE(space, siteUrl, normalizedKeyword)
     );
     CREATE TABLE IF NOT EXISTS watch_history (
       id TEXT PRIMARY KEY,
+      space TEXT NOT NULL DEFAULT 'normal',
       siteUrl TEXT NOT NULL DEFAULT '',
       detailUrl TEXT NOT NULL DEFAULT '',
       vodId INTEGER,
@@ -261,6 +336,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     );
     CREATE TABLE IF NOT EXISTS live_favorite_channels (
       id TEXT PRIMARY KEY,
+      space TEXT NOT NULL DEFAULT 'normal',
       channelName TEXT NOT NULL,
       channelUrl TEXT NOT NULL,
       sourceId INTEGER,
@@ -271,6 +347,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     );
     CREATE TABLE IF NOT EXISTS live_watch_history (
       id TEXT PRIMARY KEY,
+      space TEXT NOT NULL DEFAULT 'normal',
       channelName TEXT NOT NULL,
       channelUrl TEXT NOT NULL,
       tvgId TEXT,
@@ -297,8 +374,20 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_iptv_epg_programmes_time ON iptv_epg_programmes(start, stop);
   `);
 
+  await migrateFavoriteVodsSpace(db);
+  await migrateSearchHistorySpace(db);
+
+  const siteColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(sites)');
+  const existingSiteColumns = new Set(siteColumns.map((column) => column.name));
+  await ensureColumn(db, 'sites', 'space', `TEXT NOT NULL DEFAULT 'normal'`, existingSiteColumns);
+
+  const iptvSourceColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(iptv_sources)');
+  const existingIptvSourceColumns = new Set(iptvSourceColumns.map((column) => column.name));
+  await ensureColumn(db, 'iptv_sources', 'space', `TEXT NOT NULL DEFAULT 'normal'`, existingIptvSourceColumns);
+
   const downloadColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(downloads)');
   const existingDownloadColumns = new Set(downloadColumns.map((column) => column.name));
+  await ensureColumn(db, 'downloads', 'space', `TEXT NOT NULL DEFAULT 'normal'`, existingDownloadColumns);
   await ensureColumn(db, 'downloads', 'downloadType', `TEXT NOT NULL DEFAULT 'file'`, existingDownloadColumns);
   await ensureColumn(db, 'downloads', 'siteUrl', `TEXT NOT NULL DEFAULT ''`, existingDownloadColumns);
   await ensureColumn(db, 'downloads', 'detailUrl', `TEXT NOT NULL DEFAULT ''`, existingDownloadColumns);
@@ -314,15 +403,18 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
 
   const watchHistoryColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(watch_history)');
   const existingWatchHistoryColumns = new Set(watchHistoryColumns.map((column) => column.name));
+  await ensureColumn(db, 'watch_history', 'space', `TEXT NOT NULL DEFAULT 'normal'`, existingWatchHistoryColumns);
   await ensureColumn(db, 'watch_history', 'sourceIndex', 'INTEGER', existingWatchHistoryColumns);
 
   const liveFavoriteColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(live_favorite_channels)');
   const existingLiveFavoriteColumns = new Set(liveFavoriteColumns.map((column) => column.name));
+  await ensureColumn(db, 'live_favorite_channels', 'space', `TEXT NOT NULL DEFAULT 'normal'`, existingLiveFavoriteColumns);
   await ensureColumn(db, 'live_favorite_channels', 'kind', `TEXT NOT NULL DEFAULT 'm3u'`, existingLiveFavoriteColumns);
   await ensureColumn(db, 'live_favorite_channels', 'channelId', 'TEXT', existingLiveFavoriteColumns);
 
   const liveHistoryColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(live_watch_history)');
   const existingLiveHistoryColumns = new Set(liveHistoryColumns.map((column) => column.name));
+  await ensureColumn(db, 'live_watch_history', 'space', `TEXT NOT NULL DEFAULT 'normal'`, existingLiveHistoryColumns);
   await ensureColumn(db, 'live_watch_history', 'kind', `TEXT NOT NULL DEFAULT 'm3u'`, existingLiveHistoryColumns);
   await ensureColumn(db, 'live_watch_history', 'channelId', 'TEXT', existingLiveHistoryColumns);
   await ensureColumn(db, 'live_watch_history', 'tvgId', 'TEXT', existingLiveHistoryColumns);
@@ -334,16 +426,26 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
   await migrateIptvLibraryFts(db);
 
   await db.execAsync(`
+    CREATE INDEX IF NOT EXISTS idx_sites_space_active ON sites(space, isActive);
+    CREATE INDEX IF NOT EXISTS idx_iptv_sources_space_active ON iptv_sources(space, isActive);
+    CREATE INDEX IF NOT EXISTS idx_downloads_space_created ON downloads(space, createdAt DESC);
+    CREATE INDEX IF NOT EXISTS idx_favorite_vods_updated ON favorite_vods(updatedAt DESC);
+    CREATE INDEX IF NOT EXISTS idx_favorite_vods_space_updated ON favorite_vods(space, updatedAt DESC);
+    CREATE INDEX IF NOT EXISTS idx_search_history_updated ON search_history(updatedAt DESC);
+    CREATE INDEX IF NOT EXISTS idx_search_history_space_updated ON search_history(space, updatedAt DESC);
+    CREATE INDEX IF NOT EXISTS idx_watch_history_space_updated ON watch_history(space, updatedAt DESC);
+    CREATE INDEX IF NOT EXISTS idx_live_favorite_space_updated ON live_favorite_channels(space, updatedAt DESC);
+    CREATE INDEX IF NOT EXISTS idx_live_watch_space_updated ON live_watch_history(space, updatedAt DESC);
     CREATE INDEX IF NOT EXISTS idx_downloads_runnable ON downloads(requestedState, state, leaseUntil, createdAt);
   `);
 
   // Seed predefined sites if table is empty
-  const count = await db.getFirstAsync<{ cnt: number }>('SELECT COUNT(*) as cnt FROM sites');
+  const count = await db.getFirstAsync<{ cnt: number }>("SELECT COUNT(*) as cnt FROM sites WHERE space = 'normal'");
   if (count?.cnt === 0) {
     for (let i = 0; i < PREDEFINED_SITES.length; i++) {
       const site = PREDEFINED_SITES[i];
       await db.runAsync(
-        'INSERT INTO sites (url, name, detail, isDefault, isActive) VALUES (?, ?, ?, ?, ?)',
+        "INSERT INTO sites (url, name, detail, isDefault, isActive, space) VALUES (?, ?, ?, ?, ?, 'normal')",
         [site.url, site.name, site.detail, site.isDefault ? 1 : 0, i === 0 ? 1 : 0]
       );
     }
@@ -353,39 +455,39 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
   // first verified working fallback. Custom sites are left untouched.
   const retiredSiteUrls = new Set<string>(RETIRED_SITE_URLS);
   const activeSite = await db.getFirstAsync<{ id: number; url: string }>(
-    'SELECT id, url FROM sites WHERE isActive = 1 LIMIT 1'
+    "SELECT id, url FROM sites WHERE space = 'normal' AND isActive = 1 LIMIT 1"
   );
   if (activeSite && retiredSiteUrls.has(activeSite.url)) {
     const fallback = PREDEFINED_SITES[0];
     const fallbackRow = await db.getFirstAsync<{ id: number }>(
-      'SELECT id FROM sites WHERE url = ? LIMIT 1',
+      "SELECT id FROM sites WHERE url = ? AND space = 'normal' LIMIT 1",
       [fallback.url]
     );
     let fallbackId = fallbackRow?.id;
     if (!fallbackId) {
       const result = await db.runAsync(
-        'INSERT INTO sites (url, name, detail, isDefault, isActive) VALUES (?, ?, ?, ?, ?)',
-        [fallback.url, fallback.name, fallback.detail, fallback.isDefault ? 1 : 0, 1]
+        "INSERT INTO sites (url, name, detail, isDefault, isActive, space) VALUES (?, ?, ?, ?, 1, 'normal')",
+        [fallback.url, fallback.name, fallback.detail, fallback.isDefault ? 1 : 0]
       );
       fallbackId = result.lastInsertRowId;
     }
-    await db.runAsync('UPDATE sites SET isActive = 0');
+    await db.runAsync("UPDATE sites SET isActive = 0 WHERE space = 'normal'");
     await db.runAsync('UPDATE sites SET isActive = 1 WHERE id = ?', [fallbackId]);
   }
   if (RETIRED_SITE_URLS.length > 0) {
     const placeholders = RETIRED_SITE_URLS.map(() => '?').join(', ');
     await db.runAsync(
-      `DELETE FROM sites WHERE url IN (${placeholders}) AND isActive = 0`,
+      `DELETE FROM sites WHERE url IN (${placeholders}) AND space = 'normal' AND isActive = 0`,
       [...RETIRED_SITE_URLS]
     );
   }
 
   // Seed predefined IPTV sources if table is empty
-  const iptvCount = await db.getFirstAsync<{ cnt: number }>('SELECT COUNT(*) as cnt FROM iptv_sources');
+  const iptvCount = await db.getFirstAsync<{ cnt: number }>("SELECT COUNT(*) as cnt FROM iptv_sources WHERE space = 'normal'");
   if (iptvCount?.cnt === 0) {
     for (const source of PREDEFINED_IPTV_SOURCES) {
       await db.runAsync(
-        'INSERT INTO iptv_sources (url, name, isActive) VALUES (?, ?, 0)',
+        "INSERT INTO iptv_sources (url, name, isActive, space) VALUES (?, ?, 0, 'normal')",
         [source.url, source.name]
       );
     }
@@ -411,7 +513,7 @@ export async function setAppSetting(db: SQLiteDatabase, key: string, value: stri
 
 // ===== Site CRUD =====
 
-export async function getAllSites(db: SQLiteDatabase) {
+export async function getAllSites(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
   return db.getAllAsync<{
     id: number;
     url: string;
@@ -419,11 +521,12 @@ export async function getAllSites(db: SQLiteDatabase) {
     detail: string;
     isDefault: number;
     isActive: number;
+    space: AppSpace;
     createdAt: number;
-  }>('SELECT * FROM sites ORDER BY isDefault DESC, createdAt ASC');
+  }>('SELECT * FROM sites WHERE space = ? ORDER BY isDefault DESC, createdAt ASC', [space]);
 }
 
-export async function getActiveSite(db: SQLiteDatabase) {
+export async function getActiveSite(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
   return db.getFirstAsync<{
     id: number;
     url: string;
@@ -431,14 +534,15 @@ export async function getActiveSite(db: SQLiteDatabase) {
     detail: string;
     isDefault: number;
     isActive: number;
+    space: AppSpace;
     createdAt: number;
-  }>('SELECT * FROM sites WHERE isActive = 1 LIMIT 1');
+  }>('SELECT * FROM sites WHERE space = ? AND isActive = 1 LIMIT 1', [space]);
 }
 
-export async function setActiveSite(db: SQLiteDatabase, id: number) {
+export async function setActiveSite(db: SQLiteDatabase, id: number, space: AppSpace = getCurrentSpace()) {
   await db.withTransactionAsync(async () => {
-    await db.runAsync('UPDATE sites SET isActive = 0 WHERE isActive = 1');
-    await db.runAsync('UPDATE sites SET isActive = 1 WHERE id = ?', [id]);
+    await db.runAsync('UPDATE sites SET isActive = 0 WHERE space = ? AND isActive = 1', [space]);
+    await db.runAsync('UPDATE sites SET isActive = 1 WHERE id = ? AND space = ?', [id, space]);
   });
 }
 
@@ -446,11 +550,16 @@ export async function addSite(
   db: SQLiteDatabase,
   url: string,
   name: string,
-  detail: string
+  detail: string,
+  space: AppSpace = getCurrentSpace()
 ) {
+  const active = await db.getFirstAsync<{ id: number }>(
+    'SELECT id FROM sites WHERE space = ? AND isActive = 1 LIMIT 1',
+    [space]
+  );
   const result = await db.runAsync(
-    'INSERT INTO sites (url, name, detail, isDefault, isActive) VALUES (?, ?, ?, 0, 0)',
-    [url, name, detail]
+    'INSERT INTO sites (url, name, detail, isDefault, isActive, space) VALUES (?, ?, ?, 0, ?, ?)',
+    [url, name, detail, active ? 0 : 1, space]
   );
   return result.lastInsertRowId;
 }
@@ -468,12 +577,18 @@ export async function updateSite(
   );
 }
 
-export async function deleteSite(db: SQLiteDatabase, id: number) {
+export async function deleteSite(db: SQLiteDatabase, id: number, space: AppSpace = getCurrentSpace()) {
   await db.withTransactionAsync(async () => {
-    const deleting = await db.getFirstAsync<{ isActive: number }>('SELECT isActive FROM sites WHERE id = ? LIMIT 1', [id]);
-    await db.runAsync('DELETE FROM sites WHERE id = ?', [id]);
+    const deleting = await db.getFirstAsync<{ isActive: number }>(
+      'SELECT isActive FROM sites WHERE id = ? AND space = ? LIMIT 1',
+      [id, space]
+    );
+    await db.runAsync('DELETE FROM sites WHERE id = ? AND space = ?', [id, space]);
     if (deleting?.isActive) {
-      const next = await db.getFirstAsync<{ id: number }>('SELECT id FROM sites ORDER BY isDefault DESC, createdAt ASC LIMIT 1');
+      const next = await db.getFirstAsync<{ id: number }>(
+        'SELECT id FROM sites WHERE space = ? ORDER BY isDefault DESC, createdAt ASC LIMIT 1',
+        [space]
+      );
       if (next) {
         await db.runAsync('UPDATE sites SET isActive = 1 WHERE id = ?', [next.id]);
       }
@@ -483,14 +598,15 @@ export async function deleteSite(db: SQLiteDatabase, id: number) {
 
 // ===== IPTV Source CRUD =====
 
-export async function getAllIptvSources(db: SQLiteDatabase) {
+export async function getAllIptvSources(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
   return db.getAllAsync<{
     id: number;
     url: string;
     name: string;
     isActive: number;
+    space: AppSpace;
     createdAt: number;
-  }>('SELECT * FROM iptv_sources ORDER BY createdAt ASC, id ASC');
+  }>('SELECT * FROM iptv_sources WHERE space = ? ORDER BY createdAt ASC, id ASC', [space]);
 }
 
 export async function getIptvSourceStats(db: SQLiteDatabase) {
@@ -505,21 +621,26 @@ export async function getIptvSourceStats(db: SQLiteDatabase) {
   `);
 }
 
-export async function setActiveIptvSource(db: SQLiteDatabase, id: number) {
+export async function setActiveIptvSource(db: SQLiteDatabase, id: number, space: AppSpace = getCurrentSpace()) {
   await db.withTransactionAsync(async () => {
-    await db.runAsync('UPDATE iptv_sources SET isActive = 0 WHERE isActive = 1');
-    await db.runAsync('UPDATE iptv_sources SET isActive = 1 WHERE id = ?', [id]);
+    await db.runAsync('UPDATE iptv_sources SET isActive = 0 WHERE space = ? AND isActive = 1', [space]);
+    await db.runAsync('UPDATE iptv_sources SET isActive = 1 WHERE id = ? AND space = ?', [id, space]);
   });
 }
 
 export async function addIptvSource(
   db: SQLiteDatabase,
   url: string,
-  name: string
+  name: string,
+  space: AppSpace = getCurrentSpace()
 ) {
+  const active = await db.getFirstAsync<{ id: number }>(
+    'SELECT id FROM iptv_sources WHERE space = ? AND isActive = 1 LIMIT 1',
+    [space]
+  );
   const result = await db.runAsync(
-    'INSERT INTO iptv_sources (url, name, isActive) VALUES (?, ?, 0)',
-    [url, name]
+    'INSERT INTO iptv_sources (url, name, isActive, space) VALUES (?, ?, ?, ?)',
+    [url, name, active ? 0 : 1, space]
   );
   return result.lastInsertRowId;
 }
@@ -536,12 +657,18 @@ export async function updateIptvSource(
   );
 }
 
-export async function deleteIptvSource(db: SQLiteDatabase, id: number) {
+export async function deleteIptvSource(db: SQLiteDatabase, id: number, space: AppSpace = getCurrentSpace()) {
   await db.withTransactionAsync(async () => {
-    const deleting = await db.getFirstAsync<{ isActive: number }>('SELECT isActive FROM iptv_sources WHERE id = ? LIMIT 1', [id]);
-    await db.runAsync('DELETE FROM iptv_sources WHERE id = ?', [id]);
+    const deleting = await db.getFirstAsync<{ isActive: number }>(
+      'SELECT isActive FROM iptv_sources WHERE id = ? AND space = ? LIMIT 1',
+      [id, space]
+    );
+    await db.runAsync('DELETE FROM iptv_sources WHERE id = ? AND space = ?', [id, space]);
     if (deleting?.isActive) {
-      const next = await db.getFirstAsync<{ id: number }>('SELECT id FROM iptv_sources ORDER BY createdAt ASC, id ASC LIMIT 1');
+      const next = await db.getFirstAsync<{ id: number }>(
+        'SELECT id FROM iptv_sources WHERE space = ? ORDER BY createdAt ASC, id ASC LIMIT 1',
+        [space]
+      );
       if (next) {
         await db.runAsync('UPDATE iptv_sources SET isActive = 1 WHERE id = ?', [next.id]);
       }
@@ -551,7 +678,12 @@ export async function deleteIptvSource(db: SQLiteDatabase, id: number) {
 
 // ===== Download CRUD =====
 
-export async function getAllDownloads(db: SQLiteDatabase) {
+export async function getAllDownloads(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
+  const rows = await db.getAllAsync<DownloadRow>('SELECT * FROM downloads WHERE space = ? ORDER BY createdAt DESC', [space]);
+  return rows.map(normalizeDownloadRow);
+}
+
+export async function getAllDownloadsAcrossSpaces(db: SQLiteDatabase) {
   const rows = await db.getAllAsync<DownloadRow>('SELECT * FROM downloads ORDER BY createdAt DESC');
   return rows.map(normalizeDownloadRow);
 }
@@ -564,11 +696,12 @@ export async function getDownloadById(db: SQLiteDatabase, id: string) {
 export async function insertDownload(db: SQLiteDatabase, input: InsertDownloadInput) {
   await db.runAsync(
     `INSERT INTO downloads (
-      id, vodName, episodeName, url, destPath, state, downloadType, siteUrl, detailUrl, sourceName,
+      id, space, vodName, episodeName, url, destPath, state, downloadType, siteUrl, detailUrl, sourceName,
       headersJson, hlsDirPath, hlsManifestJson, requestedState, leaseOwner, leaseUntil, lastError, retryCount
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '', 0)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '', 0)`,
     [
       input.id,
+      input.space ?? getCurrentSpace(),
       input.vodName,
       input.episodeName,
       input.url,
@@ -697,9 +830,10 @@ export async function deleteDownload(db: SQLiteDatabase, id: string) {
 
 // ===== User Data CRUD =====
 
-export async function getFavorites(db: SQLiteDatabase) {
+export async function getFavorites(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
   return db.getAllAsync<{
     id: string;
+    space: AppSpace;
     siteUrl: string;
     detailUrl: string;
     vodId: number;
@@ -711,14 +845,14 @@ export async function getFavorites(db: SQLiteDatabase) {
     typeName: string;
     createdAt: number;
     updatedAt: number;
-  }>('SELECT * FROM favorite_vods ORDER BY updatedAt DESC');
+  }>('SELECT * FROM favorite_vods WHERE space = ? ORDER BY updatedAt DESC', [space]);
 }
 
-export async function upsertFavorite(db: SQLiteDatabase, input: FavoriteInput) {
+export async function upsertFavorite(db: SQLiteDatabase, input: FavoriteInput, space: AppSpace = getCurrentSpace()) {
   await db.runAsync(
-    `INSERT INTO favorite_vods (id, siteUrl, detailUrl, vodId, vodName, vodPic, vodYear, vodArea, vodRemarks, typeName)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(siteUrl, vodId) DO UPDATE SET
+    `INSERT INTO favorite_vods (id, space, siteUrl, detailUrl, vodId, vodName, vodPic, vodYear, vodArea, vodRemarks, typeName)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(space, siteUrl, vodId) DO UPDATE SET
        detailUrl = excluded.detailUrl,
        vodName = excluded.vodName,
        vodPic = excluded.vodPic,
@@ -728,7 +862,8 @@ export async function upsertFavorite(db: SQLiteDatabase, input: FavoriteInput) {
        typeName = excluded.typeName,
        updatedAt = strftime('%s','now')`,
     [
-      favoriteId(input.siteUrl, input.vodId),
+      favoriteId(input.siteUrl, input.vodId, space),
+      space,
       input.siteUrl,
       input.detailUrl,
       input.vodId,
@@ -742,21 +877,22 @@ export async function upsertFavorite(db: SQLiteDatabase, input: FavoriteInput) {
   );
 }
 
-export async function deleteFavorite(db: SQLiteDatabase, siteUrl: string, vodId: number) {
-  await db.runAsync('DELETE FROM favorite_vods WHERE siteUrl = ? AND vodId = ?', [siteUrl, vodId]);
+export async function deleteFavorite(db: SQLiteDatabase, siteUrl: string, vodId: number, space: AppSpace = getCurrentSpace()) {
+  await db.runAsync('DELETE FROM favorite_vods WHERE siteUrl = ? AND vodId = ? AND space = ?', [siteUrl, vodId, space]);
 }
 
-export async function isFavoriteVod(db: SQLiteDatabase, siteUrl: string, vodId: number) {
+export async function isFavoriteVod(db: SQLiteDatabase, siteUrl: string, vodId: number, space: AppSpace = getCurrentSpace()) {
   const row = await db.getFirstAsync<{ id: string }>(
-    'SELECT id FROM favorite_vods WHERE siteUrl = ? AND vodId = ? LIMIT 1',
-    [siteUrl, vodId]
+    'SELECT id FROM favorite_vods WHERE siteUrl = ? AND vodId = ? AND space = ? LIMIT 1',
+    [siteUrl, vodId, space]
   );
   return !!row;
 }
 
-export async function getSearchHistory(db: SQLiteDatabase) {
+export async function getSearchHistory(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
   return db.getAllAsync<{
     id: string;
+    space: AppSpace;
     keyword: string;
     normalizedKeyword: string;
     siteUrl: string;
@@ -764,7 +900,7 @@ export async function getSearchHistory(db: SQLiteDatabase) {
     resultCount: number;
     createdAt: number;
     updatedAt: number;
-  }>('SELECT * FROM search_history ORDER BY updatedAt DESC LIMIT 100');
+  }>('SELECT * FROM search_history WHERE space = ? ORDER BY updatedAt DESC LIMIT 100', [space]);
 }
 
 export async function upsertSearchHistory(
@@ -772,19 +908,20 @@ export async function upsertSearchHistory(
   keyword: string,
   siteUrl: string,
   siteName: string,
-  resultCount: number
+  resultCount: number,
+  space: AppSpace = getCurrentSpace()
 ) {
   const normalized = normalizeKeyword(keyword);
   if (!normalized) return;
   await db.runAsync(
-    `INSERT INTO search_history (id, keyword, normalizedKeyword, siteUrl, siteName, resultCount)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(siteUrl, normalizedKeyword) DO UPDATE SET
+    `INSERT INTO search_history (id, space, keyword, normalizedKeyword, siteUrl, siteName, resultCount)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(space, siteUrl, normalizedKeyword) DO UPDATE SET
        keyword = excluded.keyword,
        siteName = excluded.siteName,
        resultCount = excluded.resultCount,
        updatedAt = strftime('%s','now')`,
-    [searchHistoryId(siteUrl, keyword), keyword.trim(), normalized, siteUrl, siteName, resultCount]
+    [searchHistoryId(siteUrl, keyword, space), space, keyword.trim(), normalized, siteUrl, siteName, resultCount]
   );
 }
 
@@ -792,13 +929,14 @@ export async function deleteSearchHistory(db: SQLiteDatabase, id: string) {
   await db.runAsync('DELETE FROM search_history WHERE id = ?', [id]);
 }
 
-export async function clearSearchHistory(db: SQLiteDatabase) {
-  await db.runAsync('DELETE FROM search_history');
+export async function clearSearchHistory(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
+  await db.runAsync('DELETE FROM search_history WHERE space = ?', [space]);
 }
 
-export async function getWatchHistory(db: SQLiteDatabase) {
+export async function getWatchHistory(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
   return db.getAllAsync<{
     id: string;
+    space: AppSpace;
     siteUrl: string;
     detailUrl: string;
     vodId: number | null;
@@ -813,14 +951,14 @@ export async function getWatchHistory(db: SQLiteDatabase) {
     durationMillis: number;
     createdAt: number;
     updatedAt: number;
-  }>('SELECT * FROM watch_history ORDER BY updatedAt DESC LIMIT 100');
+  }>('SELECT * FROM watch_history WHERE space = ? ORDER BY updatedAt DESC LIMIT 100', [space]);
 }
 
-export async function upsertWatchHistory(db: SQLiteDatabase, input: WatchHistoryInput) {
-  const id = stableWatchHistoryId(input);
+export async function upsertWatchHistory(db: SQLiteDatabase, input: WatchHistoryInput, space: AppSpace = getCurrentSpace()) {
+  const id = stableWatchHistoryId({ ...input, space });
   await db.runAsync(
-    `INSERT INTO watch_history (id, siteUrl, detailUrl, vodId, vodName, vodPic, episodeName, sourceName, sourceIndex, episodeUrl, playableUrl, positionMillis, durationMillis)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO watch_history (id, space, siteUrl, detailUrl, vodId, vodName, vodPic, episodeName, sourceName, sourceIndex, episodeUrl, playableUrl, positionMillis, durationMillis)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        siteUrl = excluded.siteUrl,
        detailUrl = excluded.detailUrl,
@@ -837,6 +975,7 @@ export async function upsertWatchHistory(db: SQLiteDatabase, input: WatchHistory
        updatedAt = strftime('%s','now')`,
     [
       id,
+      space,
       input.siteUrl,
       input.detailUrl,
       input.vodId ?? null,
@@ -876,15 +1015,16 @@ export async function deleteWatchHistory(db: SQLiteDatabase, id: string) {
   await db.runAsync('DELETE FROM watch_history WHERE id = ?', [id]);
 }
 
-export async function clearWatchHistory(db: SQLiteDatabase) {
-  await db.runAsync('DELETE FROM watch_history');
+export async function clearWatchHistory(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
+  await db.runAsync('DELETE FROM watch_history WHERE space = ?', [space]);
 }
 
 // ===== Live Favorites / History CRUD =====
 
-export async function getLiveFavorites(db: SQLiteDatabase) {
+export async function getLiveFavorites(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
   return db.getAllAsync<{
     id: string;
+    space: AppSpace;
     kind: 'm3u' | 'library';
     channelId: string | null;
     channelName: string;
@@ -894,14 +1034,14 @@ export async function getLiveFavorites(db: SQLiteDatabase) {
     logo: string;
     createdAt: number;
     updatedAt: number;
-  }>('SELECT * FROM live_favorite_channels ORDER BY updatedAt DESC');
+  }>('SELECT * FROM live_favorite_channels WHERE space = ? ORDER BY updatedAt DESC', [space]);
 }
 
-export async function upsertLiveFavorite(db: SQLiteDatabase, input: LiveFavoriteInput) {
-  const id = liveFavoriteId(input);
+export async function upsertLiveFavorite(db: SQLiteDatabase, input: LiveFavoriteInput, space: AppSpace = getCurrentSpace()) {
+  const id = liveFavoriteId(input, space);
   await db.runAsync(
-    `INSERT INTO live_favorite_channels (id, kind, channelId, channelName, channelUrl, sourceId, sourceName, logo)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO live_favorite_channels (id, space, kind, channelId, channelName, channelUrl, sourceId, sourceName, logo)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        kind = excluded.kind,
        channelId = excluded.channelId,
@@ -911,7 +1051,7 @@ export async function upsertLiveFavorite(db: SQLiteDatabase, input: LiveFavorite
        sourceName = excluded.sourceName,
        logo = excluded.logo,
        updatedAt = strftime('%s','now')`,
-    [id, input.kind, input.channelId ?? null, input.channelName, input.channelUrl, input.sourceId ?? null, input.sourceName, input.logo]
+    [id, space, input.kind, input.channelId ?? null, input.channelName, input.channelUrl, input.sourceId ?? null, input.sourceName, input.logo]
   );
 }
 
@@ -919,9 +1059,10 @@ export async function deleteLiveFavorite(db: SQLiteDatabase, id: string) {
   await db.runAsync('DELETE FROM live_favorite_channels WHERE id = ?', [id]);
 }
 
-export async function getLiveWatchHistory(db: SQLiteDatabase) {
+export async function getLiveWatchHistory(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
   return db.getAllAsync<{
     id: string;
+    space: AppSpace;
     kind: 'm3u' | 'library';
     channelId: string | null;
     channelName: string;
@@ -932,14 +1073,14 @@ export async function getLiveWatchHistory(db: SQLiteDatabase) {
     logo: string;
     createdAt: number;
     updatedAt: number;
-  }>('SELECT * FROM live_watch_history ORDER BY updatedAt DESC LIMIT 100');
+  }>('SELECT * FROM live_watch_history WHERE space = ? ORDER BY updatedAt DESC LIMIT 100', [space]);
 }
 
-export async function upsertLiveWatchHistory(db: SQLiteDatabase, input: LiveWatchHistoryInput) {
-  const id = liveHistoryId(input);
+export async function upsertLiveWatchHistory(db: SQLiteDatabase, input: LiveWatchHistoryInput, space: AppSpace = getCurrentSpace()) {
+  const id = liveHistoryId(input, space);
   await db.runAsync(
-    `INSERT INTO live_watch_history (id, kind, channelId, channelName, channelUrl, tvgId, sourceId, sourceName, logo)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO live_watch_history (id, space, kind, channelId, channelName, channelUrl, tvgId, sourceId, sourceName, logo)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        kind = excluded.kind,
        channelId = excluded.channelId,
@@ -950,7 +1091,7 @@ export async function upsertLiveWatchHistory(db: SQLiteDatabase, input: LiveWatc
        sourceName = excluded.sourceName,
        logo = excluded.logo,
        updatedAt = strftime('%s','now')`,
-    [id, input.kind, input.channelId ?? null, input.channelName, input.channelUrl, input.tvgId ?? null, input.sourceId ?? null, input.sourceName, input.logo]
+    [id, space, input.kind, input.channelId ?? null, input.channelName, input.channelUrl, input.tvgId ?? null, input.sourceId ?? null, input.sourceName, input.logo]
   );
   return id;
 }
@@ -959,6 +1100,6 @@ export async function deleteLiveWatchHistory(db: SQLiteDatabase, id: string) {
   await db.runAsync('DELETE FROM live_watch_history WHERE id = ?', [id]);
 }
 
-export async function clearLiveWatchHistory(db: SQLiteDatabase) {
-  await db.runAsync('DELETE FROM live_watch_history');
+export async function clearLiveWatchHistory(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
+  await db.runAsync('DELETE FROM live_watch_history WHERE space = ?', [space]);
 }

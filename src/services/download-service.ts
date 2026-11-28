@@ -5,6 +5,7 @@ import {
   MIN_HLS_CONCURRENT_DOWNLOADS,
 } from '@/constants/app-settings';
 import type { DownloadRecord, DownloadState, DownloadType } from '@/models/download';
+import type { AppSpace } from '@/models/space';
 import {
   acquireDownloadLease,
   deleteDownload as dbDeleteDownload,
@@ -18,6 +19,7 @@ import {
   updateDownloadRequestedState,
 } from '@/services/database';
 import { notifyDownloadCompletedAsync } from '@/services/download-notification-service';
+import { getCurrentSpace } from '@/services/space-state';
 import { buildFileDownloadName } from '@/utils/download-path';
 import { runConcurrentWorkers } from '@/utils/concurrent-workers';
 import { selectHlsMasterVariant } from '@/utils/hls-master-playlist';
@@ -28,6 +30,7 @@ export interface StartDownloadOptions {
   siteUrl?: string;
   detailUrl?: string;
   sourceName?: string;
+  space?: AppSpace;
 }
 
 export type DownloadChangeListener = (record: DownloadRecord | null) => void;
@@ -754,6 +757,7 @@ export async function startDownloadRecord(db: SQLiteDatabase, vodName: string, e
 
   await insertDownload(db, {
     id,
+    space: options?.space ?? getCurrentSpace(),
     vodName,
     episodeName,
     url,

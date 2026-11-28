@@ -16,6 +16,7 @@ import {
   type AppThemePreference,
 } from '@/constants/app-settings';
 import { useAppTheme } from '@/context/app-theme-context';
+import { useSpace } from '@/context/space-context';
 import { useThemeName } from '@/hooks/use-theme';
 import type { AppVersionUpdateInfo } from '@/models/app-version';
 import { downloadAndInstallApk } from '@/services/apk-update-service';
@@ -24,7 +25,7 @@ import { fetchLatestAppVersion, getCurrentAppVersion, isVersionNewer } from '@/s
 import { useSQLiteContext } from 'expo-sqlite';
 import { useRouter } from 'expo-router';
 import { ChevronRight, Minus, Plus } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 function settingToBoolean(value: string | null, fallback: boolean) {
@@ -66,6 +67,7 @@ export default function SettingsScreen() {
   const router = useRouter();
   const dialog = useAppDialog();
   const { themePreference, setThemePreference } = useAppTheme();
+  const { space, toggleSpace } = useSpace();
   const isDark = useThemeName() === 'dark';
   const palette = isDark ? darkPalette : lightPalette;
   const [autoPlay, setAutoPlay] = useState(true);
@@ -76,6 +78,8 @@ export default function SettingsScreen() {
   const [downloadVisible, setDownloadVisible] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const [isHydrating, setIsHydrating] = useState(true);
+  const versionTapCountRef = useRef(0);
+  const versionTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -202,10 +206,34 @@ export default function SettingsScreen() {
     }
   }, [checkingUpdate, dialog, showUpdateDialog]);
 
+  const handleVersionPress = useCallback(() => {
+    versionTapCountRef.current += 1;
+    if (versionTapTimerRef.current) clearTimeout(versionTapTimerRef.current);
+
+    if (versionTapCountRef.current >= 5) {
+      versionTapCountRef.current = 0;
+      versionTapTimerRef.current = null;
+      toggleSpace();
+      return;
+    }
+
+    versionTapTimerRef.current = setTimeout(() => {
+      versionTapTimerRef.current = null;
+      versionTapCountRef.current = 0;
+      void checkVersionUpdate();
+    }, 1000);
+  }, [checkVersionUpdate, toggleSpace]);
+
+  useEffect(() => {
+    return () => {
+      if (versionTapTimerRef.current) clearTimeout(versionTapTimerRef.current);
+    };
+  }, []);
+
   return (
     <View style={[styles.container, { backgroundColor: palette.background }]}>
       <UpdateDownloadProgressModal visible={downloadVisible} progress={downloadProgress} />
-      <ScreenHeader title="设置" subtitle="应用偏好" />
+      <ScreenHeader title="设置" subtitle={space === 'hidden' ? '隐藏空间' : '应用偏好'} />
       <ScrollView contentContainerStyle={isHydrating ? styles.skeletonContent : styles.content}>
         {isHydrating ? (
           <SettingsSkeleton rows={6} />
@@ -263,9 +291,8 @@ export default function SettingsScreen() {
             />
             <ActionSettingItem
               title="版本更新"
-              subtitle={checkingUpdate ? '正在检查最新版本...' : `当前版本：${getCurrentAppVersion()}`}
-              disabled={checkingUpdate}
-              onPress={checkVersionUpdate}
+              subtitle={checkingUpdate ? '正在检查最新版本...' : `${space === 'hidden' ? '隐藏空间 · ' : ''}当前版本：${getCurrentAppVersion()}`}
+              onPress={handleVersionPress}
               palette={palette}
             />
           </>

@@ -2,6 +2,7 @@ import { ScreenHeader } from '@/components/screen-header';
 import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { useAppDialog } from '@/context/app-dialog-context';
 import { useSite } from '@/context/site-context';
+import { useSpace } from '@/context/space-context';
 import { useThemeName } from '@/hooks/use-theme';
 import type { CmsSite } from '@/models/site';
 import { deleteSite as dbDeleteSite } from '@/services/database';
@@ -16,6 +17,7 @@ export default function SitesScreen() {
   const router = useRouter();
   const db = useSQLiteContext();
   const { sites, site, setActiveSite, refreshSites, isHydrating } = useSite();
+  const { space } = useSpace();
   const isDark = useThemeName() === 'dark';
   const palette = isDark ? darkPalette : lightPalette;
   const dialog = useAppDialog();
@@ -101,7 +103,7 @@ export default function SitesScreen() {
     <View style={[styles.container, { backgroundColor: palette.background }]}>
       <ScreenHeader
         title="站点管理"
-        subtitle={isHydrating ? undefined : `${sites.length} 个资源站`}
+        subtitle={isHydrating ? undefined : `${sites.length} 个资源站${space === 'hidden' ? ' · 隐藏空间' : ''}`}
         right={addButton}
       />
       <Text style={[styles.hintText, { color: palette.secondaryText }]}>

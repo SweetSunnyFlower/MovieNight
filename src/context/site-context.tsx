@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useSQLiteContext } from 'expo-sqlite';
+import { useSpace } from '@/context/space-context';
 import { getAllSites, setActiveSite as dbSetActiveSite } from '@/services/database';
 import type { CmsSite } from '@/models/site';
 
@@ -21,12 +22,16 @@ const SiteContext = createContext<SiteContextValue>({
 
 export function SiteProvider({ children }: { children: React.ReactNode }) {
   const db = useSQLiteContext();
+  const { space } = useSpace();
+  const spaceRef = useRef(space);
   const [site, setSite] = useState<CmsSite | null>(null);
   const [sites, setSites] = useState<CmsSite[]>([]);
   const [isHydrating, setIsHydrating] = useState(true);
 
   const refreshSites = useCallback(async () => {
-    const allSites = await getAllSites(db);
+    const requestSpace = space;
+    const allSites = await getAllSites(db, requestSpace);
+    if (spaceRef.current !== requestSpace) return;
     const mapped: CmsSite[] = allSites.map((s) => ({
       ...s,
       isDefault: s.isDefault === 1,
@@ -35,11 +40,13 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
     setSites(mapped);
     const active = mapped.find((s) => s.isActive) ?? mapped[0] ?? null;
     setSite(active);
-  }, [db]);
+  }, [db, space]);
 
   useEffect(() => {
     let mounted = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshSites sets state only after awaiting SQLite queries, not synchronously
+    spaceRef.current = space;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset loading state immediately when switching space
+    setIsHydrating(true);
     refreshSites()
       .catch((error) => {
         console.warn('[Site] Initial load failed:', error);
@@ -50,14 +57,14 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false;
     };
-  }, [refreshSites]);
+  }, [refreshSites, space]);
 
   const handleSetActiveSite = useCallback(
     async (id: number) => {
-      await dbSetActiveSite(db, id);
+      await dbSetActiveSite(db, id, space);
       await refreshSites();
     },
-    [db, refreshSites]
+    [db, refreshSites, space]
   );
 
   const value = useMemo(

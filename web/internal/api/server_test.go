@@ -1,0 +1,145 @@
+package api
+
+import (
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"movie-night/web/internal/auth"
+	"movie-night/web/internal/cache"
+	"movie-night/web/internal/github"
+	"movie-night/web/internal/state"
+)
+
+func TestPublicVersionAndAdminFlow(t *testing.T) {
+	var githubServer *httptest.Server
+	githubServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/apk":
+			_, _ = w.Write([]byte("apk"))
+		default:
+			_, _ = w.Write([]byte(`{
+				"tag_name":"v1.2.3",
+				"name":"Movie Night v1.2.3",
+				"body":"release notes",
+				"published_at":"2026-11-28T00:00:00Z",
+				"assets":[{"name":"app.apk","browser_download_url":"` + githubServer.URL + `/apk","size":3}]
+			}`))
+		}
+	}))
+	defer githubServer.Close()
+
+	releases := github.NewClientWithBase("owner", "repo", "", time.Minute, githubServer.Client(), githubServer.URL)
+	stateStore, _ := state.NewStore(t.TempDir() + "/state.json")
+	cacheManager := cache.NewManager(t.TempDir(), "https://movie.example.com", 3, time.Minute, githubServer.Client())
+	sessions := auth.NewSessionManager([]byte("01234567890123456789012345678901"), time.Hour, false, "admin", "secret")
+	frontend := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>admin</html>")}}
+	handler := New(releases, cacheManager, stateStore, sessions, fs.FS(frontend)).Handler()
+
+	response := perform(handler, http.MethodGet, "/api/app/version", "", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("public version status = %d body=%s", response.Code, response.Body.String())
+	}
+	var version appVersionResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &version); err != nil {
+		t.Fatal(err)
+	}
+	if version.LatestVersion != "1.2.3" || version.UpdateURL != githubServer.URL+"/apk" {
+		t.Fatalf("unexpected public response: %+v", version)
+	}
+
+	response = perform(handler, http.MethodGet, "/api/admin/release", "", nil)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated admin status = %d", response.Code)
+	}
+
+	response = perform(handler, http.MethodPost, "/api/admin/login", `{"username":"admin","password":"wrong"}`, nil)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong login status = %d", response.Code)
+	}
+	response = perform(handler, http.MethodPost, "/api/admin/login", `{"username":"admin","password":"secret"}`, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("login status = %d body=%s", response.Code, response.Body.String())
+	}
+	cookies := response.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("login did not set cookie")
+	}
+
+	response = perform(handler, http.MethodGet, "/api/admin/release", "", cookies[0])
+	if response.Code != http.StatusOK {
+		t.Fatalf("admin release status = %d body=%s", response.Code, response.Body.String())
+	}
+
+	response = perform(handler, http.MethodPut, "/api/admin/force-update", `{"enabled":true}`, cookies[0])
+	if response.Code != http.StatusOK {
+		t.Fatalf("force update status = %d body=%s", response.Code, response.Body.String())
+	}
+	response = perform(handler, http.MethodGet, "/api/app/version", "", nil)
+	if err := json.Unmarshal(response.Body.Bytes(), &version); err != nil {
+		t.Fatal(err)
+	}
+	if !version.ForceUpdate {
+		t.Fatal("force update was not exposed publicly")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		response = perform(handler, http.MethodGet, "/api/admin/release", "", cookies[0])
+		var admin adminReleaseResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &admin); err != nil {
+			t.Fatal(err)
+		}
+		if admin.Cache.Status == cache.StatusCached {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cache did not complete: %+v", admin.Cache)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	response = perform(handler, http.MethodGet, "/api/app/version", "", nil)
+	if err := json.Unmarshal(response.Body.Bytes(), &version); err != nil {
+		t.Fatal(err)
+	}
+	if version.UpdateURL != "https://movie.example.com/downloads/1.2.3/app.apk" {
+		t.Fatalf("cached update URL = %q", version.UpdateURL)
+	}
+
+	response = perform(handler, http.MethodGet, "/downloads/1.2.3/app.apk", "", nil)
+	if response.Code != http.StatusOK || response.Body.String() != "apk" {
+		t.Fatalf("download route failed: %d %q", response.Code, response.Body.String())
+	}
+
+	response = perform(handler, http.MethodGet, "/", "", nil)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "admin") {
+		t.Fatalf("SPA fallback failed: %d %s", response.Code, response.Body.String())
+	}
+	response = perform(handler, http.MethodGet, "/api/unknown", "", nil)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("unknown API status = %d", response.Code)
+	}
+}
+
+func perform(handler http.Handler, method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	request := httptest.NewRequest(method, path, reader)
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != nil {
+		request.AddCookie(cookie)
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	return recorder
+}
