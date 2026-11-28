@@ -88,9 +88,9 @@ export default function SearchScreen() {
     [router, site]
   );
 
-  const renderItem = ({ item, index }: { item: VodItem; index: number }) => (
+  const renderItem = useCallback(({ item, index }: { item: VodItem; index: number }) => (
     <VodCard vod={item} baseUrl={site?.url} onPress={handleVodPress} index={index} />
-  );
+  ), [handleVodPress, site?.url]);
 
   const renderContent = () => {
     if (!site) {

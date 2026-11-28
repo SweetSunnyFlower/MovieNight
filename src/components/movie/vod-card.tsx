@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo, useCallback } from 'react';
 import { MinimalPosterCard } from '@/components/movie/minimal-poster-card';
 import { CMS_IMAGE_HEADERS, normalizeImageUrl } from '@/utils/image-url';
 import type { VodItem } from '@/models/vod';
@@ -11,8 +11,10 @@ interface VodCardProps {
   topRight?: React.ReactNode;
 }
 
-export function VodCard({ vod, onPress, baseUrl, index = 0, topRight }: VodCardProps) {
+export const VodCard = memo(function VodCard({ vod, onPress, baseUrl, index = 0, topRight }: VodCardProps) {
   const meta = vod.vod_remarks || [vod.vod_year, vod.vod_area, vod.type_name].filter(Boolean).join(' · ');
+
+  const handlePress = useCallback(() => onPress(vod), [onPress, vod]);
 
   return (
     <MinimalPosterCard
@@ -21,8 +23,8 @@ export function VodCard({ vod, onPress, baseUrl, index = 0, topRight }: VodCardP
       title={vod.vod_name}
       meta={meta}
       index={index}
-      onPress={() => onPress(vod)}
+      onPress={handlePress}
       topRight={topRight}
     />
   );
-}
+});

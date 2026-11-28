@@ -184,7 +184,7 @@ export default function HomeScreen() {
     [router]
   );
 
-  const renderItem = ({ item, index }: { item: DoubanMovie; index: number }) => (
+  const renderItem = useCallback(({ item, index }: { item: DoubanMovie; index: number }) => (
     <HomeFeedCard
       movie={item}
       contentType={contentType}
@@ -192,7 +192,7 @@ export default function HomeScreen() {
       index={index}
       onPress={handleMoviePress}
     />
-  );
+  ), [contentType, handleMoviePress, selectedTag]);
 
   return (
     <View style={[styles.container, { backgroundColor: palette.background }]} {...swipeResponder.panHandlers}>

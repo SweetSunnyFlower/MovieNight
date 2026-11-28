@@ -10,7 +10,7 @@ import { searchVod } from '@/services/cms-api';
 import { aggregateSearchError, aggregateSearchStatus } from '@/utils/search-status';
 import { FlashList } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -46,12 +46,31 @@ export default function AggregateSearchScreen() {
     targetSitesRef.current = targetSites;
   }, [targetSites]);
   const autoSearchedKeywordRef = useRef<string | null>(null);
+  // 批量合并各站点结果，避免 N 个站点返回触发 N 次整表渲染。
+  const pendingResultsRef = useRef<AggregateSearchResult[]>([]);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelPendingResults = useCallback(() => {
+    if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+    flushTimerRef.current = null;
+    pendingResultsRef.current = [];
+  }, []);
+
+  const flushPendingResults = useCallback(() => {
+    if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+    flushTimerRef.current = null;
+    const pending = pendingResultsRef.current;
+    if (!pending.length) return;
+    pendingResultsRef.current = [];
+    setResults((prev) => [...prev, ...pending]);
+  }, []);
 
   const doAggregateSearch = useCallback(async (kw: string) => {
     const text = kw.trim();
     if (!text) return;
     const targetSites = targetSitesRef.current;
 
+    cancelPendingResults();
     if (!targetSites.length) {
       requestIdRef.current += 1;
       abortControllerRef.current?.abort();
@@ -87,14 +106,14 @@ export default function AggregateSearchScreen() {
         const list = data.list ?? [];
         if (!list.length) return;
 
-        setResults((prev) => [
-          ...prev,
-          ...list.map((vod, index) => ({
-            vod,
-            site,
-            key: `${site.id}-${site.url}-${vod.vod_id}-${index}`,
-          })),
-        ]);
+        pendingResultsRef.current.push(...list.map((vod, index) => ({
+          vod,
+          site,
+          key: `${site.id}-${site.url}-${vod.vod_id}-${index}`,
+        })));
+        if (!flushTimerRef.current) {
+          flushTimerRef.current = setTimeout(flushPendingResults, 100);
+        }
       } catch (error) {
         if (controller.signal.aborted || requestIdRef.current !== requestId) return;
         failedCount += 1;
@@ -109,10 +128,11 @@ export default function AggregateSearchScreen() {
     }));
 
     if (requestIdRef.current === requestId) {
+      flushPendingResults();
       setLoading(false);
       setErrorMsg(aggregateSearchError(failedCount, targetSites.length));
     }
-  }, []);
+  }, [cancelPendingResults, flushPendingResults]);
 
   useEffect(() => {
     // 每个路由关键词只自动搜索一次，并等站点加载完成，避免先误报“暂无可用站点”。
@@ -127,8 +147,9 @@ export default function AggregateSearchScreen() {
     return () => {
       requestIdRef.current += 1;
       abortControllerRef.current?.abort();
+      cancelPendingResults();
     };
-  }, []);
+  }, [cancelPendingResults]);
 
   const handleSubmit = useCallback(() => {
     void doAggregateSearch(keyword);
@@ -152,15 +173,9 @@ export default function AggregateSearchScreen() {
     return aggregateSearchStatus(totalSites, failedSites, results.length);
   }, [completedSites, errorMsg, failedSites, loading, results.length, searched, targetSites.length, totalSites]);
 
-  const renderItem = ({ item, index }: { item: AggregateSearchResult; index: number }) => (
-    <VodCard
-      vod={item.vod}
-      baseUrl={item.site.url}
-      onPress={() => handleVodPress(item)}
-      index={index}
-      topRight={<SourceBadge name={item.site.name} />}
-    />
-  );
+  const renderItem = useCallback(({ item, index }: { item: AggregateSearchResult; index: number }) => (
+    <AggregateResultCard item={item} index={index} onPress={handleVodPress} />
+  ), [handleVodPress]);
 
   const renderContent = () => {
     if (loading && results.length === 0) {
@@ -210,6 +225,23 @@ export default function AggregateSearchScreen() {
     </View>
   );
 }
+
+// 按结果项 memo：徽标元素与点击回调只在 item 变化时重建。
+const AggregateResultCard = memo(function AggregateResultCard({
+  item,
+  index,
+  onPress,
+}: {
+  item: AggregateSearchResult;
+  index: number;
+  onPress: (item: AggregateSearchResult) => void;
+}) {
+  const handlePress = useCallback(() => onPress(item), [item, onPress]);
+  const badge = useMemo(() => <SourceBadge name={item.site.name} />, [item.site.name]);
+  return (
+    <VodCard vod={item.vod} baseUrl={item.site.url} onPress={handlePress} index={index} topRight={badge} />
+  );
+});
 
 function SourceBadge({ name }: { name: string }) {
   return (

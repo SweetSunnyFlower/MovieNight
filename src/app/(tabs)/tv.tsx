@@ -24,7 +24,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { ChevronRight, Heart, Plus, RefreshCw, Search } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createProbeQueue } from '@/utils/probe-queue';
 import {
   ActivityIndicator,
@@ -359,9 +359,10 @@ export default function TvScreen() {
     } finally {
       librarySyncingRef.current = false;
       setLibrarySyncing(false);
-      setLibrarySyncProgress((current) => (libraryStreamsSyncing ? current : ''));
+      // 流同步阶段在内层 finally 已清空进度；这里统一清空即可，避免读取过期的 libraryStreamsSyncing。
+      setLibrarySyncProgress('');
     }
-  }, [db, filterCountry, libraryStreamsSyncing, loadLibrary, loadNowPlaying]);
+  }, [db, filterCountry, loadLibrary, loadNowPlaying]);
 
   // 首次进入在线库：仅执行一次，决定是否需要同步；筛选变化由下方 loadLibrary 依赖驱动的 effect 处理
   useEffect(() => {
@@ -455,30 +456,30 @@ export default function TvScreen() {
     });
   }, [router]);
 
+  const toggleLibraryFavorite = useCallback((item: IptvLibraryChannel) => {
+    void toggleLiveFavorite({
+      kind: 'library',
+      channelId: item.id,
+      channelName: item.name,
+      channelUrl: '',
+      sourceId: null,
+      sourceName: '在线频道库',
+      logo: '',
+    });
+  }, [toggleLiveFavorite]);
+
+  // 行组件按 primitive props memo：探测结果/EPG 变化时只有对应行重渲染。
   const renderLibraryChannel = useCallback(({ item }: { item: IptvLibraryChannel }) => (
-    <ChannelRow
-      avatar={countryFlag(item.country) || item.name.trim().slice(0, 1) || '台'}
-      title={item.name}
-      subtitle={item.altNames.length > 0 ? item.altNames.join(' · ') : (item.categories.slice(0, 3).join(' · ') || item.country)}
+    <LibraryChannelRow
+      item={item}
       status={libraryChannelStatus[item.id]}
       favorite={isLiveFavorite('library', item.id)}
-      nsfw={item.isNsfw}
       nowPlaying={nowPlayingByChannel[item.id]}
-      onToggleFavorite={() => {
-        void toggleLiveFavorite({
-          kind: 'library',
-          channelId: item.id,
-          channelName: item.name,
-          channelUrl: '',
-          sourceId: null,
-          sourceName: '在线频道库',
-          logo: '',
-        });
-      }}
-      onPress={() => openLibraryChannel(item)}
+      onToggleFavorite={toggleLibraryFavorite}
+      onPress={openLibraryChannel}
       palette={palette}
     />
-  ), [isLiveFavorite, libraryChannelStatus, nowPlayingByChannel, openLibraryChannel, palette, toggleLiveFavorite]);
+  ), [isLiveFavorite, libraryChannelStatus, nowPlayingByChannel, openLibraryChannel, palette, toggleLibraryFavorite]);
 
   const enqueueM3uProbe = useCallback((item: IptvChannel) => {
     if (probedChannelsRef.current.has(item.url)) return;
@@ -853,6 +854,43 @@ export default function TvScreen() {
     </View>
   );
 }
+
+type ChannelStatus = 'checking' | 'available' | 'unavailable';
+
+const LibraryChannelRow = memo(function LibraryChannelRow({
+  item,
+  status,
+  favorite,
+  nowPlaying,
+  onToggleFavorite,
+  onPress,
+  palette,
+}: {
+  item: IptvLibraryChannel;
+  status?: ChannelStatus;
+  favorite: boolean;
+  nowPlaying?: string;
+  onToggleFavorite: (item: IptvLibraryChannel) => void;
+  onPress: (item: IptvLibraryChannel) => void;
+  palette: typeof lightPalette;
+}) {
+  const handleToggle = useCallback(() => onToggleFavorite(item), [item, onToggleFavorite]);
+  const handlePress = useCallback(() => onPress(item), [item, onPress]);
+  return (
+    <ChannelRow
+      avatar={countryFlag(item.country) || item.name.trim().slice(0, 1) || '台'}
+      title={item.name}
+      subtitle={item.altNames.length > 0 ? item.altNames.join(' · ') : (item.categories.slice(0, 3).join(' · ') || item.country)}
+      status={status}
+      favorite={favorite}
+      nsfw={item.isNsfw}
+      nowPlaying={nowPlaying}
+      onToggleFavorite={handleToggle}
+      onPress={handlePress}
+      palette={palette}
+    />
+  );
+});
 
 function ChannelRow({
   avatar,

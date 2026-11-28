@@ -224,9 +224,9 @@ export default function CategoriesScreen() {
     router.push('/sites');
   }, [router]);
 
-  const renderItem = ({ item, index }: { item: VodItem; index: number }) => (
+  const renderItem = useCallback(({ item, index }: { item: VodItem; index: number }) => (
     <VodCard vod={item} baseUrl={site?.url} onPress={handleVodPress} index={index} />
-  );
+  ), [handleVodPress, site?.url]);
 
   if (isHydrating || autoImporting) {
     return (
