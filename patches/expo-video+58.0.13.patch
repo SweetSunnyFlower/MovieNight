@@ -1,0 +1,12 @@
+diff --git a/node_modules/expo-video/android/src/main/res/layout/fullscreen_player_activity.xml b/node_modules/expo-video/android/src/main/res/layout/fullscreen_player_activity.xml
+index f0d98a7..fe95488 100644
+--- a/node_modules/expo-video/android/src/main/res/layout/fullscreen_player_activity.xml
++++ b/node_modules/expo-video/android/src/main/res/layout/fullscreen_player_activity.xml
+@@ -15,6 +15,7 @@
+     android:layout_height="match_parent"
+     android:background="@android:color/black"
+     android:keepScreenOn="true"
++    app:show_buffering="when_playing"
+     app:use_controller="true" />
+ 
+ </FrameLayout>
