@@ -3,7 +3,6 @@ import {
   CloudDownloadIcon,
   CopyIcon,
   Loader2Icon,
-  RefreshCwIcon,
   TriangleAlertIcon,
   UploadIcon,
 } from "lucide-react"
@@ -30,16 +29,14 @@ const statusMeta: Record<
   { label: string; variant: "default" | "secondary" | "destructive" | "outline"; icon: typeof CheckCircle2Icon }
 > = {
   cached: { label: "本地已缓存", variant: "default", icon: CheckCircle2Icon },
-  downloading: { label: "正在缓存", variant: "secondary", icon: Loader2Icon },
+  downloading: { label: "正在上传", variant: "secondary", icon: Loader2Icon },
   missing: { label: "未缓存", variant: "outline", icon: CloudDownloadIcon },
   failed: { label: "缓存失败", variant: "destructive", icon: TriangleAlertIcon },
 }
 
 type CacheCardProps = {
   release: AdminRelease
-  retrying: boolean
   uploading: boolean
-  onRetry: () => void
   onUpload: (file: File) => void
 }
 
@@ -47,9 +44,7 @@ const MAX_APK_UPLOAD_BYTES = 200 * 1024 * 1024
 
 export function CacheCard({
   release,
-  retrying,
   uploading,
-  onRetry,
   onUpload,
 }: CacheCardProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -76,7 +71,7 @@ export function CacheCard({
           APK 缓存
         </CardTitle>
         <CardDescription>
-          首次对外返回 GitHub 地址，缓存完成后自动切换为本地地址。
+          未上传时对外返回 GitHub 地址，上传 APK 后切换为本地地址。
         </CardDescription>
         <CardAction>
           <Badge variant={meta.variant} className="gap-1">
@@ -134,17 +129,6 @@ export function CacheCard({
         ) : null}
       </CardContent>
       <CardFooter className="flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          disabled={retrying || uploading || cache.status === "downloading"}
-          onClick={onRetry}>
-          {retrying ? (
-            <Loader2Icon data-icon="inline-start" className="animate-spin" />
-          ) : (
-            <RefreshCwIcon data-icon="inline-start" />
-          )}
-          {retrying ? "正在重试" : "重新缓存"}
-        </Button>
         <input
           ref={fileInputRef}
           type="file"
@@ -163,7 +147,7 @@ export function CacheCard({
         />
         <Button
           variant="outline"
-          disabled={retrying || uploading || cache.status === "downloading"}
+          disabled={uploading || cache.status === "downloading"}
           onClick={() => fileInputRef.current?.click()}>
           {uploading ? (
             <Loader2Icon data-icon="inline-start" className="animate-spin" />

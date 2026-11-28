@@ -78,7 +78,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/session", s.requireAdmin(http.HandlerFunc(s.adminSession)))
 	mux.Handle("/api/admin/release", s.requireAdmin(http.HandlerFunc(s.adminRelease)))
 	mux.Handle("/api/admin/release/cache/clear", s.requireAdmin(http.HandlerFunc(s.adminReleaseCacheClear)))
-	mux.Handle("/api/admin/cache/retry", s.requireAdmin(http.HandlerFunc(s.adminCacheRetry)))
 	mux.Handle("/api/admin/cache/upload", s.requireAdmin(http.HandlerFunc(s.adminCacheUpload)))
 	mux.Handle("/api/admin/force-update", s.requireAdmin(http.HandlerFunc(s.adminForceUpdate)))
 	mux.HandleFunc("/downloads/", s.downloadAPK)
@@ -531,10 +530,6 @@ func (s *Server) publicVersion(w http.ResponseWriter, r *http.Request) {
 	updateURL := release.Asset.URL
 	if cacheState.Status == cache.StatusCached {
 		updateURL = cacheState.LocalURL
-	} else {
-		if _, err := s.cache.Ensure(release.Version, release.Asset, false); err != nil {
-			log.Printf("ensure cache: %v", err)
-		}
 	}
 	writeJSON(w, http.StatusOK, appVersionResponse{
 		LatestVersion: release.Version,
@@ -651,25 +646,6 @@ func (s *Server) adminReleaseCacheClear(w http.ResponseWriter, r *http.Request) 
 	}
 	s.releases.InvalidateCache()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (s *Server) adminCacheRetry(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w)
-		return
-	}
-	release, err := s.releases.Latest(r.Context())
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "无法获取 GitHub Release")
-		return
-	}
-	state, err := s.cache.Ensure(release.Version, release.Asset, true)
-	if err != nil {
-		log.Printf("ensure cache: %v", err)
-		writeError(w, http.StatusBadGateway, "GitHub Release 版本或文件名无效")
-		return
-	}
-	writeJSON(w, http.StatusAccepted, state)
 }
 
 func (s *Server) adminCacheUpload(w http.ResponseWriter, r *http.Request) {

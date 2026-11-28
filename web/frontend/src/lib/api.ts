@@ -83,8 +83,6 @@ export const adminApi = {
     request<SiteSourceItem>(`/api/admin/site-sources/${id}/probe`, { method: "POST" }),
   topSiteSource: (id: string) =>
     request<SiteSourceResult>(`/api/admin/site-sources/${id}/top`, { method: "POST" }),
-  retryCache: () =>
-    request<CacheState>("/api/admin/cache/retry", { method: "POST" }),
   uploadCache: async (file: File) => {
     const form = new FormData()
     form.append("file", file)

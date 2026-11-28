@@ -39,7 +39,6 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [clearingReleaseCache, setClearingReleaseCache] = useState(false)
-  const [retrying, setRetrying] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [forcePending, setForcePending] = useState(false)
   const [error, setError] = useState("")
@@ -82,19 +81,6 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
     }, 3000)
     return () => window.clearInterval(timer)
   }, [loadRelease])
-
-  async function retryCache() {
-    setRetrying(true)
-    try {
-      await adminApi.retryCache()
-      toast.success("已开始重新缓存")
-      await loadRelease(true)
-    } catch (err) {
-      handleError(err)
-    } finally {
-      setRetrying(false)
-    }
-  }
 
   async function clearReleaseCache() {
     setClearingReleaseCache(true)
@@ -226,9 +212,7 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
                   <div className="flex flex-col gap-6">
                     <CacheCard
                       release={release}
-                      retrying={retrying}
                       uploading={uploading}
-                      onRetry={retryCache}
                       onUpload={(file) => void uploadCache(file)}
                     />
                     <ForceUpdateCard

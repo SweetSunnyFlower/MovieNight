@@ -113,27 +113,22 @@ func TestPublicVersionAndAdminFlow(t *testing.T) {
 		t.Fatal("force update was not exposed publicly")
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		response = perform(handler, http.MethodGet, "/api/admin/release", "", cookies[0])
-		var admin adminReleaseResponse
-		if err := json.Unmarshal(response.Body.Bytes(), &admin); err != nil {
-			t.Fatal(err)
-		}
-		if admin.Cache.Status == cache.StatusCached {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("cache did not complete: %+v", admin.Cache)
-		}
-		time.Sleep(10 * time.Millisecond)
+	// APKs are only cached after an admin upload; the public API keeps returning
+	// the GitHub asset URL until then.
+	response = perform(handler, http.MethodGet, "/api/admin/release", "", cookies[0])
+	var admin adminReleaseResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &admin); err != nil {
+		t.Fatal(err)
+	}
+	if admin.Cache.Status != cache.StatusMissing {
+		t.Fatalf("cache should be missing before upload, got %+v", admin.Cache)
 	}
 	response = perform(handler, http.MethodGet, "/api/app/version", "", nil)
 	if err := json.Unmarshal(response.Body.Bytes(), &version); err != nil {
 		t.Fatal(err)
 	}
-	if version.UpdateURL != "https://movie.example.com/downloads/1.2.3/app.apk" {
-		t.Fatalf("cached update URL = %q", version.UpdateURL)
+	if version.UpdateURL != githubServer.URL+"/apk" {
+		t.Fatalf("unexpected update URL before upload: %q", version.UpdateURL)
 	}
 
 	uploadedAPK := testUploadedAPK(t)
@@ -159,6 +154,14 @@ func TestPublicVersionAndAdminFlow(t *testing.T) {
 	response = perform(handler, http.MethodGet, "/downloads/1.2.3/app.apk", "", nil)
 	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), uploadedAPK) {
 		t.Fatalf("download route failed: %d %q", response.Code, response.Body.String())
+	}
+
+	response = perform(handler, http.MethodGet, "/api/app/version", "", nil)
+	if err := json.Unmarshal(response.Body.Bytes(), &version); err != nil {
+		t.Fatal(err)
+	}
+	if version.UpdateURL != "https://movie.example.com/downloads/1.2.3/app.apk" {
+		t.Fatalf("cached update URL = %q", version.UpdateURL)
 	}
 
 	response = perform(handler, http.MethodGet, "/", "", nil)
