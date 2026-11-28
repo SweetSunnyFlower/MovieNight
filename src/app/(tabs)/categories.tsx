@@ -4,7 +4,7 @@ import { VodCard } from '@/components/movie/vod-card';
 import { ThemedText } from '@/components/themed-text';
 import { useSite } from '@/context/site-context';
 import { useSpace } from '@/context/space-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { VodClass, VodItem } from '@/models/vod';
 import { fetchCategories, fetchVodByCategory } from '@/services/cms-api';
 import { addSite, getAllSites } from '@/services/database';
@@ -31,8 +31,7 @@ const YEAR_OPTIONS = [
 export default function CategoriesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const themeName = useThemeName();
-  const palette = themeName === 'dark' ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const db = useSQLiteContext();
   const { space } = useSpace();
   const { site, sites, isHydrating, refreshSites } = useSite();
@@ -313,19 +312,6 @@ export default function CategoriesScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  inverseText: '#FFFFFF',
-  secondaryText: '#8A8A8A',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  inverseText: '#111111',
-  secondaryText: '#8E8E8E',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

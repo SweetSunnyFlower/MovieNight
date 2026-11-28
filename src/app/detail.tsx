@@ -6,7 +6,7 @@ import { ScreenHeader } from '@/components/screen-header';
 import { useDownloads } from '@/context/download-context';
 import { useSite } from '@/context/site-context';
 import { useUserData } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { Episode, VodDetail } from '@/models/vod';
 import { fetchVodDetail, parseEpisodes } from '@/services/cms-api';
 import { CMS_IMAGE_HEADERS, normalizeImageUrl } from '@/utils/image-url';
@@ -23,8 +23,7 @@ export default function DetailScreen() {
   const { site } = useSite();
   const { startDownload } = useDownloads();
   const { isFavorite, toggleFavorite } = useUserData();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
 
   const [detail, setDetail] = useState<VodDetail | null>(null);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
@@ -241,19 +240,6 @@ function DetailSkeleton() {
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

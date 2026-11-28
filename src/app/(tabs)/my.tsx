@@ -1,7 +1,7 @@
 import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { useDownloads } from '@/context/download-context';
 import { useUserData } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette, type ScreenPalette } from '@/hooks/use-theme';
 import { useRouter } from 'expo-router';
 import { BarChart3, ChevronRight, Clock, Download, Heart, Search, Settings, type LucideIcon } from 'lucide-react-native';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -10,8 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 export default function MyScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const themeName = useThemeName();
-  const palette = themeName === 'dark' ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const { downloads, isHydrating: downloadsHydrating } = useDownloads();
   const {
     favorites,
@@ -102,7 +101,7 @@ function MenuItem({
   count: number;
   icon: LucideIcon;
   onPress: () => void;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
   last?: boolean;
 }) {
   return (
@@ -125,19 +124,6 @@ function MenuItem({
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

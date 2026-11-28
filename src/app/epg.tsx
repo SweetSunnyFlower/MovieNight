@@ -1,5 +1,5 @@
 import { ScreenHeader } from '@/components/screen-header';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import { getEpgGuide, type IptvEpgGuideRow } from '@/services/iptv-library';
 import { useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -21,8 +21,7 @@ export default function EpgScreen() {
   const db = useSQLiteContext();
   const params = useLocalSearchParams<{ country?: string }>();
   const country = firstParam(params.country) ?? 'CN';
-  const themeName = useThemeName();
-  const palette = themeName === 'dark' ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const [rows, setRows] = useState<IptvEpgGuideRow[]>([]);
   const [error, setError] = useState('');
 
@@ -81,21 +80,6 @@ export default function EpgScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  danger: '#D64545',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  danger: '#E57373',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

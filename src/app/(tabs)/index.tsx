@@ -2,7 +2,7 @@ import { HomeFeedCard } from '@/components/movie/home-feed-card';
 import { PosterGridSkeleton } from '@/components/movie/poster-grid-skeleton';
 import { TagSelector } from '@/components/movie/tag-selector';
 import type { DoubanContentType } from '@/constants/api';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette, type ScreenPalette } from '@/hooks/use-theme';
 import type { DoubanMovie } from '@/models/douban';
 import { fetchMovieTags, fetchRecommendedMovies } from '@/services/douban-api';
 import { LatestRequest } from '@/utils/latest-request';
@@ -19,10 +19,8 @@ const UNDERLINE_TRAVEL = TAB_WIDTH + TAB_GAP;
 
 export default function HomeScreen() {
   const router = useRouter();
-  const themeName = useThemeName();
   const insets = useSafeAreaInsets();
-  const isDark = themeName === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const tabProgress = useState(() => new Animated.Value(0))[0];
 
   const [contentType, setContentType] = useState<DoubanContentType>('movie');
@@ -244,7 +242,7 @@ export default function HomeScreen() {
   );
 }
 
-type Palette = typeof lightPalette;
+type Palette = ScreenPalette;
 
 type ContentTypeTabsProps = {
   contentType: DoubanContentType;
@@ -306,25 +304,6 @@ function StateView({ palette, message, spinner, actionLabel, onAction }: StateVi
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  card: '#FFFFFF',
-  text: '#111111',
-  inverseText: '#FFFFFF',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  skeleton: '#E7E7E4',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  card: '#171717',
-  text: '#FAFAFA',
-  inverseText: '#111111',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  skeleton: '#232323',
-};
 
 const styles = StyleSheet.create({
   container: {

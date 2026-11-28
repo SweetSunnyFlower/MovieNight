@@ -4,7 +4,7 @@ import { VodCard } from '@/components/movie/vod-card';
 import { ThemedText } from '@/components/themed-text';
 import { useSite } from '@/context/site-context';
 import { useUserData } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette, type ScreenPalette } from '@/hooks/use-theme';
 import type { VodItem } from '@/models/vod';
 import { searchVod } from '@/services/cms-api';
 import { LatestRequest } from '@/utils/latest-request';
@@ -19,8 +19,7 @@ export default function SearchScreen() {
   const insets = useSafeAreaInsets();
   const { keyword: initialKeyword } = useLocalSearchParams<{ keyword?: string }>();
   const { site } = useSite();
-  const themeName = useThemeName();
-  const palette = themeName === 'dark' ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const { addSearchHistory } = useUserData();
 
   const [keyword, setKeyword] = useState(initialKeyword ?? '');
@@ -149,7 +148,7 @@ export default function SearchScreen() {
   );
 }
 
-function CenterState({ title, hint, palette }: { title: string; hint?: string; palette: typeof lightPalette }) {
+function CenterState({ title, hint, palette }: { title: string; hint?: string; palette: ScreenPalette }) {
   return (
     <View style={styles.centerContainer}>
       <ThemedText type="defaultSemiBold" style={{ color: palette.text }}>{title}</ThemedText>
@@ -158,17 +157,6 @@ function CenterState({ title, hint, palette }: { title: string; hint?: string; p
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

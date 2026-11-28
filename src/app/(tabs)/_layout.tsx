@@ -1,4 +1,4 @@
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import { Tabs } from 'expo-router';
 import { House, LayoutGrid, Search, Tv, UserRound, type LucideIcon } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
@@ -20,11 +20,9 @@ const ITEM_INNER_WIDTH = 52;
 const UNDERLINE_WIDTH = 18;
 
 function MinimalTabBar({ state, descriptors, emitter, navigateToTab }: any) {
-  const themeName = useThemeName();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const isDark = themeName === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const progress = useState(() => new Animated.Value(state.index))[0];
   const barWidth = width - BAR_HORIZONTAL_PADDING * 2;
   const itemWidth = barWidth / state.routes.length;
@@ -137,17 +135,6 @@ export default function TabLayout() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-};
 
 const styles = StyleSheet.create({
   wrapper: {

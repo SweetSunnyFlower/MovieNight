@@ -3,7 +3,7 @@ import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { SkeletonBlock, SkeletonGroup } from '@/components/skeletons/skeleton';
 import { useSite } from '@/context/site-context';
 import { useUserData } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { SearchHistoryRecord } from '@/models/user-data';
 import { useRouter } from 'expo-router';
 import { Layers, X } from 'lucide-react-native';
@@ -14,8 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 export default function SearchEntryScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const themeName = useThemeName();
-  const palette = themeName === 'dark' ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const { site, isHydrating: siteHydrating } = useSite();
   const {
     searchHistory,
@@ -129,21 +128,6 @@ export default function SearchEntryScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  inverseText: '#FFFFFF',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  inverseText: '#111111',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: {

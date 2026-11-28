@@ -2,7 +2,7 @@ import type { FilterPickerOption } from '@/components/iptv/filter-picker';
 import { FilterDrawer, type IptvLibraryFilters } from '@/components/iptv/filter-drawer';
 import { useIptv } from '@/context/iptv-context';
 import { useUserData } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette, type ScreenPalette } from '@/hooks/use-theme';
 import type { IptvChannel, IptvLibraryChannel, IptvSource } from '@/models/iptv';
 import type { LiveWatchHistoryRecord } from '@/models/user-data';
 import { cacheIptvChannels, fetchIptvChannels, getCachedIptvChannels, probeStreamUrl } from '@/services/iptv';
@@ -76,8 +76,7 @@ export default function TvScreen() {
   const router = useRouter();
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const { sources } = useIptv();
   const { isLiveFavorite, toggleLiveFavorite, liveWatchHistory, clearLiveWatchHistory } = useUserData();
 
@@ -891,7 +890,7 @@ const LibraryChannelRow = memo(function LibraryChannelRow({
   nowPlaying?: string;
   onToggleFavorite: (item: IptvLibraryChannel) => void;
   onPress: (item: IptvLibraryChannel) => void;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
 }) {
   const handleToggle = useCallback(() => onToggleFavorite(item), [item, onToggleFavorite]);
   const handlePress = useCallback(() => onPress(item), [item, onPress]);
@@ -932,7 +931,7 @@ function ChannelRow({
   nowPlaying?: string;
   onToggleFavorite?: () => void;
   onPress: () => void;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
 }) {
   const statusColor = status === 'available'
     ? palette.success
@@ -988,7 +987,7 @@ function ListState({
   text: string;
   actionLabel?: string;
   onAction?: () => void;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
 }) {
   return (
     <View style={styles.listState}>
@@ -1003,29 +1002,6 @@ function ListState({
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  inverseText: '#FFFFFF',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  segmentBackground: '#F2F2F0',
-  accent: '#2563EB',
-  success: '#2E7D32',
-  danger: '#C62828',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  inverseText: '#111111',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  segmentBackground: '#1D1D1D',
-  accent: '#60A5FA',
-  success: '#81C784',
-  danger: '#E57373',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
