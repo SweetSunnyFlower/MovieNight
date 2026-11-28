@@ -87,26 +87,11 @@ func (s *Server) publicSiteSources(w http.ResponseWriter, r *http.Request) {
 	if category == "" {
 		category = sitesource.CategoryVideo
 	}
-	source, ok := s.siteSources[category]
-	if !ok {
+	if _, ok := s.siteSources[category]; !ok {
 		writeError(w, http.StatusBadRequest, "未知站点分类")
 		return
 	}
-	if r.URL.Query().Get("refresh") == "1" {
-		if source == nil {
-			writeError(w, http.StatusServiceUnavailable, "站点抓取服务未启用")
-			return
-		}
-		result, err := source.Fetch(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadGateway, "抓取资源站失败")
-			return
-		}
-		if err := s.siteStore.Sync(r.Context(), category, result.Items); err != nil {
-			writeError(w, http.StatusInternalServerError, "保存站点数据失败")
-			return
-		}
-	}
+	// 公开接口只读：刷新/抓取会覆盖探测结果，只允许管理员通过 sync-stream 触发。
 	records, err := s.siteStore.List(r.Context(), category)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取站点数据失败")

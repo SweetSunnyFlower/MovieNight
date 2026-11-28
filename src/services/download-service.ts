@@ -91,6 +91,8 @@ if (Platform.OS !== 'web') {
 let DOWNLOAD_DIR: any = null;
 let downloadIdCounter = 0;
 const activeTasks = new Map<string, ActiveTask>();
+/** 已调用 pause/cancel 但 done 还没 settle 的任务。 */
+const stoppingTasks = new Map<string, ActiveTask>();
 const HLS_SEGMENT_RE = /^(?!#)\S+/;
 const HLS_URI_ATTR_RE = /URI="([^"]+)"/g;
 const DOWNLOAD_USER_AGENT = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
@@ -298,6 +300,13 @@ function stopActiveTask(id: string, stopReason: TaskStopReason) {
   entry.abortController.abort();
   void entry.releaseLease?.();
   activeTasks.delete(id);
+  if (entry.done) {
+    // 记录仍在退出中的旧任务：快速“暂停→继续”时，新任务要先等它收尾。
+    stoppingTasks.set(id, entry);
+    void entry.done.catch(() => undefined).finally(() => {
+      if (stoppingTasks.get(id) === entry) stoppingTasks.delete(id);
+    });
+  }
   return entry;
 }
 
@@ -312,6 +321,12 @@ async function waitForStoppedTask(entry: ActiveTask | null) {
 
 function isEntryCurrent(id: string, entry: ActiveTask) {
   return activeTasks.get(id) === entry;
+}
+
+/** 已有更新的任务接管了同一条下载时，旧任务不能再写状态或断点文件。 */
+function isSupersededBy(id: string, entry: ActiveTask) {
+  const current = activeTasks.get(id);
+  return !!current && current !== entry;
 }
 
 function resumeStateFile(dest: any) {
@@ -697,6 +712,8 @@ async function finishFileTask(db: SQLiteDatabase, id: string, entry: ActiveTask,
   try {
     const file = await promise;
     if (entry.stopReason) {
+      // 已被新任务接管（如快速暂停→继续）：旧任务不能覆盖新任务的断点和状态。
+      if (isSupersededBy(id, entry)) return;
       // 暂停/切后台/时间片用完：持久化断点数据，下次从断点继续而不是从 0 开始。
       if (!file && entry.stopReason !== 'cancel') await saveResumeState(entry.task, entry.dest);
       await updateStoppedFileTask(db, id, entry, listener);
@@ -710,9 +727,11 @@ async function finishFileTask(db: SQLiteDatabase, id: string, entry: ActiveTask,
     if (entry.stopReason) {
       // pause/cancel/AppState/deadline 都是受控中断：不能写成 error，
       // 否则 release 包回前台时会被旧 promise 的 reject 污染状态并触发重试风暴。
+      if (isSupersededBy(id, entry)) return;
       await updateStoppedFileTask(db, id, entry, listener);
       return;
     }
+    if (isSupersededBy(id, entry)) return;
 
     console.error('[Download] Task failed:', err);
     // 断点数据可能已失效，下次重试从头下载。
@@ -771,7 +790,7 @@ export async function startDownloadRecord(db: SQLiteDatabase, vodName: string, e
 
 export async function startOrResumeForegroundDownload(db: SQLiteDatabase, record: DownloadRecord, listener?: DownloadChangeListener) {
   if (!isDownloadSupported()) throw new Error('当前平台不支持下载');
-  const previous = stopActiveTask(record.id, 'replace');
+  const previous = stopActiveTask(record.id, 'replace') ?? stoppingTasks.get(record.id) ?? null;
   await waitForStoppedTask(previous);
   await setRequestedState(db, record.id, 'running', record.downloadType === 'hls' ? 'recovering' : 'active', listener);
   const latest = await getDownloadById(db, record.id);
@@ -808,8 +827,12 @@ export async function startOrResumeForegroundDownload(db: SQLiteDatabase, record
       } catch (err) {
         if (entry.stopReason || !isCurrent()) return;
         console.error('[Download] HLS task failed:', err);
-        const next = await getDownloadById(db, latest.id);
-        await updateProgress(db, latest.id, { state: 'error', lastError: String(err), retryCount: (next?.retryCount ?? 0) + 1 }, listener);
+        try {
+          const next = await getDownloadById(db, latest.id);
+          await updateProgress(db, latest.id, { state: 'error', lastError: String(err), retryCount: (next?.retryCount ?? 0) + 1 }, listener);
+        } catch (writeError) {
+          console.warn('[Download] Mark HLS error failed:', writeError);
+        }
       } finally {
         removeActiveTaskIfCurrent(latest.id, entry);
         await lease.release();
@@ -827,15 +850,24 @@ export async function startOrResumeForegroundDownload(db: SQLiteDatabase, record
 
   let lastProgressFlush = 0;
   const entry: ActiveTask = { dest, mode: 'foreground', abortController: new AbortController(), releaseLease: lease.release };
-  const { task, start } = await createFileDownloadTask(latest.url, dest, parseHeaders(latest.headersJson), ({ bytesWritten, totalBytes }) => {
-    if (!isEntryCurrent(latest.id, entry)) return;
-    if (!shouldFlushProgress(lastProgressFlush, FOREGROUND_PROGRESS_FLUSH_MS, bytesWritten >= totalBytes)) return;
-    lastProgressFlush = Date.now();
-    void updateProgress(db, latest.id, { bytesWritten, totalBytes, state: 'active', lastError: '' }, listener);
-  });
-  entry.task = task;
-  activeTasks.set(latest.id, entry);
-  entry.done = finishFileTask(db, latest.id, entry, start(), listener);
+  try {
+    const { task, start } = await createFileDownloadTask(latest.url, dest, parseHeaders(latest.headersJson), ({ bytesWritten, totalBytes }) => {
+      if (!isEntryCurrent(latest.id, entry)) return;
+      if (!shouldFlushProgress(lastProgressFlush, FOREGROUND_PROGRESS_FLUSH_MS, bytesWritten >= totalBytes)) return;
+      lastProgressFlush = Date.now();
+      void updateProgress(db, latest.id, { bytesWritten, totalBytes, state: 'active', lastError: '' }, listener)
+        .catch((error: unknown) => console.warn('[Download] Progress update failed:', error));
+    });
+    entry.task = task;
+    activeTasks.set(latest.id, entry);
+    entry.done = finishFileTask(db, latest.id, entry, start(), listener);
+  } catch (err) {
+    // 创建任务失败时必须释放租约（含续租定时器），否则这条下载会永久卡在 active。
+    removeActiveTaskIfCurrent(latest.id, entry);
+    await lease.release();
+    console.error('[Download] Create file task failed:', err);
+    await updateProgress(db, latest.id, { state: 'error', lastError: String(err) }, listener);
+  }
 }
 
 export async function pauseDownloadRecord(db: SQLiteDatabase, id: string, listener?: DownloadChangeListener) {
@@ -857,7 +889,12 @@ export async function suspendForegroundDownloadsForAppState(db: SQLiteDatabase, 
     // requestedState 必须保持 running：这样系统给后台任务时间片时，
     // download-background-worker 仍能通过 getRunnableDownloads() 接管继续下载。
     stopActiveTask(id, 'app-background');
-    await updateProgress(db, id, { state: 'recovering', lastError: '' }, listener);
+    try {
+      await updateProgress(db, id, { state: 'recovering', lastError: '' }, listener);
+    } catch (error) {
+      // 单条失败不能中断循环，否则剩余任务不会被标记为 recovering。
+      console.warn('[Download] Mark recovering failed:', id, error);
+    }
   }
 }
 

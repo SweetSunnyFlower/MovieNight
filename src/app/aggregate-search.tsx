@@ -24,7 +24,7 @@ export default function AggregateSearchScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { keyword: initialKeyword } = useLocalSearchParams<{ keyword?: string }>();
-  const { sites } = useSite();
+  const { sites, isHydrating: sitesHydrating } = useSite();
   const themeName = useThemeName();
   const palette = themeName === 'dark' ? darkPalette : lightPalette;
   const requestIdRef = useRef(0);
@@ -40,10 +40,17 @@ export default function AggregateSearchScreen() {
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const targetSites = useMemo(() => sites.filter((item) => item.url), [sites]);
+  // 通过 ref 读站点列表，避免 refreshSites 生成新数组时让回调变化、触发自动重搜并清空结果。
+  const targetSitesRef = useRef(targetSites);
+  useEffect(() => {
+    targetSitesRef.current = targetSites;
+  }, [targetSites]);
+  const autoSearchedKeywordRef = useRef<string | null>(null);
 
   const doAggregateSearch = useCallback(async (kw: string) => {
     const text = kw.trim();
     if (!text) return;
+    const targetSites = targetSitesRef.current;
 
     if (!targetSites.length) {
       requestIdRef.current += 1;
@@ -105,14 +112,16 @@ export default function AggregateSearchScreen() {
       setLoading(false);
       setErrorMsg(aggregateSearchError(failedCount, targetSites.length));
     }
-  }, [targetSites]);
+  }, []);
 
   useEffect(() => {
-    if (initialKeyword) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- auto-run search for route keyword; fetch sets loading before awaiting
-      void doAggregateSearch(initialKeyword);
-    }
-  }, [doAggregateSearch, initialKeyword]);
+    // 每个路由关键词只自动搜索一次，并等站点加载完成，避免先误报“暂无可用站点”。
+    if (!initialKeyword || sitesHydrating) return;
+    if (autoSearchedKeywordRef.current === initialKeyword) return;
+    autoSearchedKeywordRef.current = initialKeyword;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- auto-run search for route keyword; fetch sets loading before awaiting
+    void doAggregateSearch(initialKeyword);
+  }, [doAggregateSearch, initialKeyword, sitesHydrating]);
 
   useEffect(() => {
     return () => {

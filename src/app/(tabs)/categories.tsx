@@ -36,6 +36,8 @@ export default function CategoriesScreen() {
   const db = useSQLiteContext();
   const { space } = useSpace();
   const { site, sites, isHydrating, refreshSites } = useSite();
+  // 只依赖 URL：refreshSites 每次都会生成新的 site 对象，依赖对象会重置用户的分类选择。
+  const siteUrl = site?.url;
 
   const [categories, setCategories] = useState<VodClass[]>([]);
   const [selectedParentId, setSelectedParentId] = useState<number | null>(null);
@@ -77,13 +79,13 @@ export default function CategoriesScreen() {
   const selectedYearParam = selectedYear === ALL_YEARS_LABEL ? undefined : selectedYear;
 
   const loadCategoryItems = useCallback(async (type: VodClass, page = 1, append = false, year?: string) => {
-    if (!site) return;
+    if (!siteUrl) return;
     const requestId = itemRequestRef.current.next();
     if (page === 1 && !append) setLoadingItems(true);
     if (page > 1) setLoadingMore(true);
     setErrorMsg('');
     try {
-      const data = await fetchVodByCategory(site.url, type.type_id, page, year);
+      const data = await fetchVodByCategory(siteUrl, type.type_id, page, year);
       if (!itemRequestRef.current.isCurrent(requestId)) return false;
       pageRef.current = Number(data.page || page);
       pageCountRef.current = Number(data.pagecount || 1);
@@ -102,16 +104,16 @@ export default function CategoriesScreen() {
         setLoadingMore(false);
       }
     }
-  }, [site]);
+  }, [siteUrl]);
 
   const loadCategories = useCallback(async () => {
-    if (!site) return;
+    if (!siteUrl) return;
     const requestId = categoryRequestRef.current.next();
     itemRequestRef.current.invalidate();
     setLoadingCategories(true);
     setErrorMsg('');
     try {
-      const data = await fetchCategories(site.url);
+      const data = await fetchCategories(siteUrl);
       if (!categoryRequestRef.current.isCurrent(requestId)) return;
       setCategories(data);
       const firstParent = data.find((item) => !item.type_pid || item.type_pid === 0) ?? data[0] ?? null;
@@ -133,7 +135,7 @@ export default function CategoriesScreen() {
         setLoadingCategories(false);
       }
     }
-  }, [site, loadCategoryItems]);
+  }, [siteUrl, loadCategoryItems]);
 
   const autoImportSites = useCallback(async (signal?: AbortSignal) => {
     if (autoImportingRef.current) return;

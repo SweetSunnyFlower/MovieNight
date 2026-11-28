@@ -52,8 +52,8 @@ export const adminApi = {
     request<{ ok: boolean }>("/api/admin/release/cache/clear", {
       method: "POST",
     }),
-  siteSources: (category: SiteSourceCategory, refresh = false) =>
-    request<SiteSourceResult>(`/api/site-sources?category=${category}${refresh ? "&refresh=1" : ""}`),
+  siteSources: (category: SiteSourceCategory) =>
+    request<SiteSourceResult>(`/api/site-sources?category=${encodeURIComponent(category)}`),
   siteSourceSyncUrl: (category: SiteSourceCategory) =>
     `/api/admin/site-sources/sync-stream?category=${encodeURIComponent(category)}`,
   createSiteSource: (item: Omit<SiteSourceItem, "id" | "error" | "availability" | "checkedAt" | "sortOrder" | "valid"> & { category: SiteSourceCategory }) =>

@@ -32,6 +32,7 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [tagReloadKey, setTagReloadKey] = useState(0);
   const pageStart = useRef(0);
   const hasMore = useRef(true);
   const loadingMoreRef = useRef(false);
@@ -99,6 +100,7 @@ export default function HomeScreen() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset list/loading synchronously when contentType changes, before async tag fetch
     setLoading(true);
+    setErrorMsg('');
     setMovies([]);
     setSelectedTag('');
     pageStart.current = 0;
@@ -109,12 +111,17 @@ export default function HomeScreen() {
       console.log('[Home] Tags loaded:', contentType, nextTags);
       setTags(nextTags);
       setSelectedTag(nextTags[0] ?? '');
+      if (!nextTags.length) {
+        setLoading(false);
+        setErrorMsg('暂无推荐内容');
+      }
     }).catch((error) => {
       if (!tagRequestRef.current.isCurrent(requestId)) return;
       console.error('[Home] Tags load error:', error);
+      setLoading(false);
       setErrorMsg('标签加载失败，请检查网络');
     });
-  }, [contentType]);
+  }, [contentType, tagReloadKey]);
 
   // Load movies when tag changes
   const loadMovies = useCallback(async (tag: string, start = 0) => {
@@ -207,7 +214,13 @@ export default function HomeScreen() {
           palette={palette}
           message={errorMsg}
           actionLabel="重新加载"
-          onAction={() => loadMovies(selectedTag, 0)}
+          onAction={() => {
+            if (selectedTag) {
+              void loadMovies(selectedTag, 0);
+            } else {
+              setTagReloadKey((key) => key + 1);
+            }
+          }}
         />
       ) : (
         <FlashList

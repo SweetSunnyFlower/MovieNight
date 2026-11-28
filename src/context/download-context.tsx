@@ -53,13 +53,14 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
   const resumeInFlight = useRef(false);
 
   const upsertDownload = useCallback((record: DownloadRecord | null) => {
-    if (!record || record.space !== space) return;
+    // 用 ref 读当前空间：长时间运行的下载任务持有的是旧闭包。
+    if (!record || record.space !== spaceRef.current) return;
     setDownloads((prev) => {
       const exists = prev.some((item) => item.id === record.id);
       if (!exists) return [record, ...prev];
       return prev.map((item) => (item.id === record.id ? record : item));
     });
-  }, [space]);
+  }, []);
 
   const refreshDownloads = useCallback(async () => {
     if (refreshInFlight.current) return;
@@ -206,7 +207,9 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
         // 退后台时不能调用 pauseDownloadRecord：那代表用户主动暂停，会把
         // requestedState 写成 paused，后台 worker 就无法继续处理。这里仅挂起
         // 前台 JS 下载循环，保留 running 意图，等系统后台时间片或回前台后继续。
-        void suspendForegroundDownloadsForAppState(db, handleRecordChanged);
+        void suspendForegroundDownloadsForAppState(db, handleRecordChanged).catch((error: unknown) => {
+          console.warn('[Download] Suspend foreground downloads failed:', error);
+        });
       }
     };
 
@@ -234,21 +237,30 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
           '已加入下载',
           record.downloadType === 'hls' ? '正在缓存 m3u8 分片，可在下载页查看进度。后台会在系统允许时继续缓存。' : '正在下载视频文件，可在下载页查看进度。后台会尝试自动恢复。'
         );
-        void startOrResumeForegroundDownload(db, record, handleRecordChanged);
+        void startOrResumeForegroundDownload(db, record, handleRecordChanged).catch((error: unknown) => {
+          console.warn('[Download] Start foreground download failed:', error);
+          scheduleRefresh();
+        });
       } catch (error) {
         void dialog.alert('无法下载', String(error));
       }
     },
-    [db, dialog, handleRecordChanged, space, upsertDownload]
+    [db, dialog, handleRecordChanged, scheduleRefresh, space, upsertDownload]
   );
 
   const pauseDownload = useCallback((id: string) => {
-    void pauseDownloadRecord(db, id, handleRecordChanged);
-  }, [db, handleRecordChanged]);
+    void pauseDownloadRecord(db, id, handleRecordChanged).catch((error: unknown) => {
+      console.warn('[Download] Pause failed:', id, error);
+      scheduleRefresh();
+    });
+  }, [db, handleRecordChanged, scheduleRefresh]);
 
   const resumeDownload = useCallback((id: string) => {
-    void resumeDownloadRecord(db, id, handleRecordChanged);
-  }, [db, handleRecordChanged]);
+    void resumeDownloadRecord(db, id, handleRecordChanged).catch((error: unknown) => {
+      console.warn('[Download] Resume failed:', id, error);
+      scheduleRefresh();
+    });
+  }, [db, handleRecordChanged, scheduleRefresh]);
 
   const cancelDownload = useCallback(
     async (id: string) => {
