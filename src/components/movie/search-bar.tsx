@@ -1,4 +1,4 @@
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import { Search, X } from 'lucide-react-native';
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
@@ -11,22 +11,18 @@ interface SearchBarProps {
 }
 
 export function SearchBar({ value, onChangeText, onSubmit, placeholder = '搜索影视...', autoFocus }: SearchBarProps) {
-  const isDark = useThemeName() === 'dark';
-  const textColor = isDark ? '#FAFAFA' : '#111111';
-  const mutedColor = isDark ? '#8E8E8E' : '#8A8A8A';
-  const borderColor = isDark ? '#2A2A2A' : '#E8E8E6';
-  const surfaceColor = isDark ? '#171717' : '#FFFFFF';
+  const palette = useScreenPalette();
 
   return (
-    <View style={[styles.container, { backgroundColor: surfaceColor, borderColor }]}>
-      <Search size={19} color={mutedColor} strokeWidth={1.8} />
+    <View style={[styles.container, { backgroundColor: palette.card, borderColor: palette.border }]}>
+      <Search size={19} color={palette.secondaryText} strokeWidth={1.8} />
       <TextInput
-        style={[styles.input, { color: textColor }]}
+        style={[styles.input, { color: palette.text }]}
         value={value}
         onChangeText={onChangeText}
         onSubmitEditing={onSubmit}
         placeholder={placeholder}
-        placeholderTextColor={mutedColor}
+        placeholderTextColor={palette.secondaryText}
         returnKeyType="search"
         autoCapitalize="none"
         autoCorrect={false}
@@ -34,11 +30,11 @@ export function SearchBar({ value, onChangeText, onSubmit, placeholder = '搜索
       />
       {value ? (
         <TouchableOpacity style={styles.clearBtn} onPress={() => onChangeText('')} activeOpacity={0.7}>
-          <X size={16} color={mutedColor} strokeWidth={1.8} />
+          <X size={16} color={palette.secondaryText} strokeWidth={1.8} />
         </TouchableOpacity>
       ) : null}
-      <TouchableOpacity style={[styles.searchBtn, { backgroundColor: textColor }]} onPress={onSubmit} activeOpacity={0.8}>
-        <Text style={[styles.searchText, { color: isDark ? '#111111' : '#FFFFFF' }]}>搜索</Text>
+      <TouchableOpacity style={[styles.searchBtn, { backgroundColor: palette.accent }]} onPress={onSubmit} activeOpacity={0.8}>
+        <Text style={[styles.searchText, { color: palette.inverseText }]}>搜索</Text>
       </TouchableOpacity>
     </View>
   );

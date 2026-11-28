@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { ChevronLeft } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
-import { useThemeName } from '@/hooks/use-theme';
+import { useTheme } from '@/hooks/use-theme';
 
 interface ScreenHeaderProps {
   title: string;
@@ -18,9 +18,9 @@ interface ScreenHeaderProps {
 export function ScreenHeader({ title, subtitle, floating = false, right, onTitlePress, style }: ScreenHeaderProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const isDark = useThemeName() === 'dark';
-  const textColor = isDark ? '#FAFAFA' : '#111111';
-  const mutedColor = isDark ? '#8E8E8E' : '#8A8A8A';
+  const theme = useTheme();
+  const textColor = theme.text;
+  const mutedColor = theme.textSecondary;
 
   const handleBack = () => {
     if (router.canGoBack()) {

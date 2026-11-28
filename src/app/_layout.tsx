@@ -8,12 +8,12 @@ import { IptvProvider } from '@/context/iptv-context';
 import { SiteProvider } from '@/context/site-context';
 import { SpaceProvider } from '@/context/space-context';
 import { UserDataProvider } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useTheme, useThemeName } from '@/hooks/use-theme';
 import { migrateDb } from '@/services/database';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { SQLiteProvider } from 'expo-sqlite';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 
 configureDownloadNotificationHandler();
 
@@ -33,9 +33,26 @@ export default function RootLayout() {
 
 function ThemedRoot() {
   const themeName = useThemeName();
+  const theme = useTheme();
+  const navigationTheme = useMemo(() => {
+    const base = themeName === 'dark' ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      dark: themeName === 'dark',
+      colors: {
+        ...base.colors,
+        primary: theme.primary,
+        background: theme.background,
+        card: theme.card,
+        text: theme.text,
+        border: theme.cardBorder,
+        notification: theme.accent,
+      },
+    };
+  }, [theme, themeName]);
 
   return (
-    <ThemeProvider value={themeName === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={navigationTheme}>
       <AppDialogProvider>
         <AppVersionUpdateChecker />
         <SpaceProvider>

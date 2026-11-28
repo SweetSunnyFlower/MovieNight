@@ -1,4 +1,4 @@
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import { useCallback, useEffect, useMemo, useRef, useState, type ElementRef } from 'react';
 import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -17,10 +17,7 @@ type TabMetric = {
 };
 
 export function TagSelector({ tags, selectedTag, onSelectTag }: TagSelectorProps) {
-  const themeName = useThemeName();
-  const isDark = themeName === 'dark';
-  const textColor = isDark ? '#FAFAFA' : '#111111';
-  const mutedColor = isDark ? '#8E8E8E' : '#8A8A8A';
+  const palette = useScreenPalette();
   const underlineX = useState(() => new Animated.Value(0))[0];
   const scrollRef = useRef<ElementRef<typeof ScrollView>>(null);
   const [metrics, setMetrics] = useState<Record<string, TabMetric>>({});
@@ -79,7 +76,7 @@ export function TagSelector({ tags, selectedTag, onSelectTag }: TagSelectorProps
                   });
                 }}
                 hitSlop={10}>
-                <Text style={[styles.tabText, { color: isSelected ? textColor : mutedColor }]} numberOfLines={1}>
+                <Text style={[styles.tabText, { color: isSelected ? palette.text : palette.secondaryText }]} numberOfLines={1}>
                   {tag}
                 </Text>
               </Pressable>
@@ -89,7 +86,7 @@ export function TagSelector({ tags, selectedTag, onSelectTag }: TagSelectorProps
             style={[
               styles.underline,
               {
-                backgroundColor: textColor,
+                backgroundColor: palette.accent,
                 transform: [{ translateX: underlineX }],
               },
             ]}
