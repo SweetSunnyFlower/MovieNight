@@ -151,3 +151,31 @@ func TestCrawlerRunsAtMostTenSiteChecksConcurrently(t *testing.T) {
 		t.Fatalf("maximum concurrency exceeded limit: %d", got)
 	}
 }
+
+func TestCrawlerRetriesTransientSourceErrors(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "0")
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+
+	crawler := New(server.URL, server.Client())
+	crawler.maxAttempts = 2
+	crawler.retryBaseDelay = time.Millisecond
+
+	body, err := crawler.get(context.Background(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "ok" {
+		t.Fatalf("body = %q", body)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2", calls.Load())
+	}
+}

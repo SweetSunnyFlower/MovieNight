@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,9 @@ import (
 const DefaultSourceURL = "https://www.zzzypro.com"
 const sourceURL = DefaultSourceURL
 const crawlConcurrency = 10
+const crawlMaxAttempts = 3
+const crawlRetryBaseDelay = 500 * time.Millisecond
+const crawlRetryMaxDelay = 5 * time.Second
 
 const (
 	CategoryVideo = "video"
@@ -60,12 +64,14 @@ type Progress struct {
 }
 
 type Crawler struct {
-	baseURL      string
-	client       *http.Client
-	category     string
-	sectionID    string
-	categorySlug string
-	mu           sync.Mutex
+	baseURL        string
+	client         *http.Client
+	category       string
+	sectionID      string
+	categorySlug   string
+	mu             sync.Mutex
+	maxAttempts    int
+	retryBaseDelay time.Duration
 }
 
 func New(baseURL string, client *http.Client) *Crawler {
@@ -83,11 +89,13 @@ func NewCategory(baseURL, category string, client *http.Client) *Crawler {
 		categorySlug = "xwebsiteresources"
 	}
 	return &Crawler{
-		baseURL:      strings.TrimRight(baseURL, "/"),
-		client:       client,
-		category:     category,
-		sectionID:    sectionID,
-		categorySlug: categorySlug,
+		baseURL:        strings.TrimRight(baseURL, "/"),
+		client:         client,
+		category:       category,
+		sectionID:      sectionID,
+		categorySlug:   categorySlug,
+		maxAttempts:    crawlMaxAttempts,
+		retryBaseDelay: crawlRetryBaseDelay,
 	}
 }
 
@@ -283,22 +291,86 @@ func (c *Crawler) validate(ctx context.Context, base string) error {
 }
 
 func (c *Crawler) get(ctx context.Context, url string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
+	var lastErr error
+	for attempt := 1; attempt <= c.maxAttempts; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("User-Agent", userAgent)
+		req.Header.Set("Accept", "text/html,application/xml,application/json,*/*")
+		response, err := c.client.Do(req)
+		if err == nil {
+			if response.StatusCode == http.StatusOK {
+				raw, readErr := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+				_ = response.Body.Close()
+				return string(raw), readErr
+			}
+
+			retryAfter := parseRetryAfter(response.Header.Get("Retry-After"))
+			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 32<<10))
+			_ = response.Body.Close()
+			lastErr = fmt.Errorf("HTTP %d", response.StatusCode)
+			if !retryableStatus(response.StatusCode) || attempt == c.maxAttempts {
+				return "", lastErr
+			}
+			if err := waitForRetry(ctx, c.nextRetryDelay(attempt, retryAfter)); err != nil {
+				return "", err
+			}
+			continue
+		}
+
+		lastErr = err
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if attempt == c.maxAttempts {
+			return "", lastErr
+		}
+		if err := waitForRetry(ctx, c.nextRetryDelay(attempt, 0)); err != nil {
+			return "", err
+		}
 	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "text/html,application/xml,application/json,*/*")
-	response, err := c.client.Do(req)
-	if err != nil {
-		return "", err
+	return "", lastErr
+}
+
+func retryableStatus(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+		return true
+	default:
+		return status >= http.StatusInternalServerError
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP %d", response.StatusCode)
+}
+
+func parseRetryAfter(value string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || seconds <= 0 {
+		return 0
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
-	return string(raw), err
+	return time.Duration(seconds) * time.Second
+}
+
+func (c *Crawler) nextRetryDelay(attempt int, retryAfter time.Duration) time.Duration {
+	delay := c.retryBaseDelay * time.Duration(1<<(attempt-1))
+	if retryAfter > delay {
+		delay = retryAfter
+	}
+	if delay > crawlRetryMaxDelay {
+		return crawlRetryMaxDelay
+	}
+	return delay
+}
+
+func waitForRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func normalizeAPIBase(value string) string {

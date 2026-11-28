@@ -10,6 +10,8 @@ Go 服务提供 App 版本接口、GitHub Release APK 异步缓存和 React 管�
 `GET /api/admin/site-sources/sync-stream?category=video|x` 执行同步。该接口使用
 Server-Sent Events 实时返回 `start`、`progress`、`saving`、`done` 或 `error`
 事件。抓取阶段最多同时验证 10 个站点，避免对来源站和资源接口产生突发连接压力。
+遇到网络错误、`429` 或临时 `5xx` 时会自动指数退避重试，最多尝试 3 次，并遵守来源站
+返回的 `Retry-After`。
 
 ## 配置
 

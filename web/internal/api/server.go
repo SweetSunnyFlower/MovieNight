@@ -299,7 +299,9 @@ func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) 
 			flusher.Flush()
 		case crawl := <-resultCh:
 			if crawl.err != nil {
-				_ = writeSSEEvent(w, "error", map[string]string{"message": "抓取资源站失败"})
+				_ = writeSSEEvent(w, "error", map[string]string{
+					"message": fmt.Sprintf("抓取资源站失败：%v", crawl.err),
+				})
 				flusher.Flush()
 				return
 			}
