@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,21 +20,32 @@ type SessionManager struct {
 	secureCookie bool
 	username     string
 	password     string
+	// epoch is embedded in every token; Revoke bumps it, invalidating all
+	// outstanding sessions. Seeded with the start time so restarts also revoke.
+	epoch atomic.Int64
 }
 
 type payload struct {
 	Subject string `json:"sub"`
 	Expires int64  `json:"exp"`
+	Epoch   int64  `json:"epc"`
 }
 
 func NewSessionManager(secret []byte, ttl time.Duration, secureCookie bool, username, password string) *SessionManager {
-	return &SessionManager{
+	m := &SessionManager{
 		secret:       secret,
 		ttl:          ttl,
 		secureCookie: secureCookie,
 		username:     username,
 		password:     password,
 	}
+	m.epoch.Store(time.Now().UnixNano())
+	return m
+}
+
+// Revoke invalidates every session issued so far.
+func (m *SessionManager) Revoke() {
+	m.epoch.Add(1)
 }
 
 func (m *SessionManager) Authenticate(username, password string) bool {
@@ -43,7 +55,7 @@ func (m *SessionManager) Authenticate(username, password string) bool {
 }
 
 func (m *SessionManager) Issue(w http.ResponseWriter, username string) error {
-	data := payload{Subject: username, Expires: time.Now().Add(m.ttl).Unix()}
+	data := payload{Subject: username, Expires: time.Now().Add(m.ttl).Unix(), Epoch: m.epoch.Load()}
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -88,7 +100,7 @@ func (m *SessionManager) Valid(r *http.Request) bool {
 		return false
 	}
 	var data payload
-	if json.Unmarshal(raw, &data) != nil || data.Subject != m.username || data.Expires < time.Now().Unix() {
+	if json.Unmarshal(raw, &data) != nil || data.Subject != m.username || data.Expires < time.Now().Unix() || data.Epoch != m.epoch.Load() {
 		return false
 	}
 	return true

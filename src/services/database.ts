@@ -219,8 +219,10 @@ async function migrateIptvLibraryFts(db: SQLiteDatabase) {
 }
 
 export async function migrateDb(db: SQLiteDatabase): Promise<void> {
+  // busy_timeout：IPTV/EPG 同步在独立连接上用独占事务写库，期间其他写入等待而不是立即报 database is locked。
   await db.execAsync(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS sites (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       url TEXT NOT NULL,
@@ -680,14 +682,24 @@ export async function deleteIptvSource(db: SQLiteDatabase, id: number, space: Ap
 
 // ===== Download CRUD =====
 
+// 列表查询不带 hlsManifestJson（可能很大）：UI 不读它，启动/恢复下载时会按 id 重新读取完整记录。
+const DOWNLOAD_LIST_COLUMNS = `id, space, vodName, episodeName, url, destPath, bytesWritten, totalBytes, state,
+  downloadType, siteUrl, detailUrl, sourceName, headersJson, hlsDirPath, '' AS hlsManifestJson, requestedState,
+  leaseOwner, leaseUntil, lastError, retryCount, createdAt, updatedAt`;
+
 export async function getAllDownloads(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
-  const rows = await db.getAllAsync<DownloadRow>('SELECT * FROM downloads WHERE space = ? ORDER BY createdAt DESC', [space]);
+  const rows = await db.getAllAsync<DownloadRow>(`SELECT ${DOWNLOAD_LIST_COLUMNS} FROM downloads WHERE space = ? ORDER BY createdAt DESC`, [space]);
   return rows.map(normalizeDownloadRow);
 }
 
 export async function getAllDownloadsAcrossSpaces(db: SQLiteDatabase) {
-  const rows = await db.getAllAsync<DownloadRow>('SELECT * FROM downloads ORDER BY createdAt DESC');
+  const rows = await db.getAllAsync<DownloadRow>(`SELECT ${DOWNLOAD_LIST_COLUMNS} FROM downloads ORDER BY createdAt DESC`);
   return rows.map(normalizeDownloadRow);
+}
+
+export async function getDownloadRequestedState(db: SQLiteDatabase, id: string): Promise<DownloadRequestedState | null> {
+  const row = await db.getFirstAsync<{ requestedState: string }>('SELECT requestedState FROM downloads WHERE id = ? LIMIT 1', [id]);
+  return row ? normalizeRequestedState(row.requestedState) : null;
 }
 
 export async function getDownloadById(db: SQLiteDatabase, id: string) {

@@ -11,6 +11,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -32,6 +33,9 @@ type Server struct {
 	siteSources map[string]*sitesource.Crawler
 	siteStore   *sitesource.Store
 	frontend    fs.FS
+	logins      *loginLimiter
+	// publicHost is an extra accepted Origin host (from publicBaseURL), for reverse proxies that rewrite Host.
+	publicHost string
 }
 
 func New(
@@ -51,6 +55,14 @@ func New(
 		siteSources: siteSources,
 		siteStore:   siteStore,
 		frontend:    frontend,
+		logins:      newLoginLimiter(),
+	}
+}
+
+// SetPublicBaseURL registers the public base URL whose host is accepted as a same-origin Origin.
+func (s *Server) SetPublicBaseURL(raw string) {
+	if parsed, err := url.Parse(raw); err == nil {
+		s.publicHost = parsed.Host
 	}
 }
 
@@ -71,7 +83,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/force-update", s.requireAdmin(http.HandlerFunc(s.adminForceUpdate)))
 	mux.HandleFunc("/downloads/", s.downloadAPK)
 	mux.HandleFunc("/", s.spa)
-	return securityHeaders(logRequests(mux))
+	return securityHeaders(logRequests(s.checkOrigin(mux)))
 }
 
 func (s *Server) publicSiteSources(w http.ResponseWriter, r *http.Request) {
@@ -248,10 +260,6 @@ func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "站点数据库未启用")
 		return
 	}
-	if err := s.siteStore.ResetAvailability(r.Context(), category); err != nil {
-		writeError(w, http.StatusInternalServerError, "重置站点状态失败")
-		return
-	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "服务器不支持流式响应")
@@ -262,8 +270,9 @@ func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
+	// Long-lived stream: clear the server-wide read deadline so it doesn't cancel the request context.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 	w.WriteHeader(http.StatusOK)
-	_ = writeSSEEvent(w, "reset", map[string]string{"category": category})
 	flusher.Flush()
 
 	type crawlResult struct {
@@ -294,6 +303,16 @@ func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) 
 		case progress := <-progressCh:
 			lastProgress = progress
 			if progress.Stage == "start" {
+				// The site list was fetched successfully (and we hold the crawler lock),
+				// so only now discard old availability; a failed crawl keeps it.
+				if err := s.siteStore.ResetAvailability(r.Context(), category); err != nil {
+					_ = writeSSEEvent(w, "error", map[string]string{"message": "重置站点状态失败"})
+					flusher.Flush()
+					return
+				}
+				if err := writeSSEEvent(w, "reset", map[string]string{"category": category}); err != nil {
+					return
+				}
 				if err := writeSSEEvent(w, "start", siteSourceStreamStart{
 					Category: category,
 					Total:    progress.Total,
@@ -534,12 +553,19 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w)
 		return
 	}
+	ip := clientIP(r)
+	if s.logins.Blocked(ip) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow.Seconds())))
+		writeError(w, http.StatusTooManyRequests, "登录失败次数过多，请 15 分钟后再试")
+		return
+	}
 	var body loginRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil {
 		writeError(w, http.StatusBadRequest, "请求格式无效")
 		return
 	}
 	if !s.sessions.Authenticate(body.Username, body.Password) {
+		s.logins.Fail(ip)
 		writeError(w, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
@@ -547,6 +573,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "登录失败")
 		return
 	}
+	s.logins.Reset(ip)
 	writeJSON(w, http.StatusOK, map[string]string{"username": body.Username})
 }
 
@@ -555,6 +582,8 @@ func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w)
 		return
 	}
+	// Bumps the session epoch: every outstanding admin session is revoked (single-admin app).
+	s.sessions.Revoke()
 	s.sessions.Clear(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -640,6 +669,10 @@ func (s *Server) adminCacheUpload(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w)
 		return
 	}
+	// Large APK uploads over slow links need far more than the server-wide ReadTimeout.
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(30 * time.Minute))
+	_ = controller.SetWriteDeadline(time.Now().Add(31 * time.Minute))
 	release, err := s.releases.Latest(r.Context())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "无法获取 GitHub Release")
@@ -721,6 +754,8 @@ func (s *Server) downloadAPK(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// Slow clients may take long to fetch an APK; don't let ReadTimeout cancel the request.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	http.ServeFile(w, r, filePath)
@@ -768,6 +803,35 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// checkOrigin rejects cross-origin state-changing requests to the admin API.
+// Requests without an Origin header (non-browser clients) are allowed; the
+// SameSite=Lax cookie covers older browsers that omit Origin.
+func (s *Server) checkOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			if strings.HasPrefix(r.URL.Path, "/api/admin/") && !s.sameOrigin(r) {
+				writeError(w, http.StatusForbidden, "跨站请求被拒绝")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	return strings.EqualFold(parsed.Host, r.Host) ||
+		(s.publicHost != "" && strings.EqualFold(parsed.Host, s.publicHost))
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

@@ -165,6 +165,19 @@ function createProgressTracker(
   });
 }
 
+/**
+ * 长写事务走 withExclusiveTransactionAsync：它在独立连接上执行，事务期间主连接上的其他查询
+ * （下载进度、UI 读取）不会被并入本事务。web 不支持该 API，退回 withTransactionAsync。
+ * 事务内的语句必须全部在 txn 上执行。
+ */
+async function withWriteTransaction(db: SQLiteDatabase, task: (txn: SQLiteDatabase) => Promise<void>) {
+  if (process.env.EXPO_OS === 'web') {
+    await db.withTransactionAsync(() => task(db));
+    return;
+  }
+  await db.withExclusiveTransactionAsync((txn) => task(txn));
+}
+
 export async function syncIptvLibraryChannels(
   db: SQLiteDatabase,
   onProgress?: (progress: IptvLibrarySyncProgress) => void
@@ -181,20 +194,20 @@ export async function syncIptvLibraryChannels(
 
   onProgress?.({ label: '正在同步频道', percent: 78 });
 
-  await db.withTransactionAsync(async () => {
+  await withWriteTransaction(db, async (txn) => {
     // 保留已有语言数据：语言由流同步填充，避免流同步失败时被清空
     const previousLanguages = new Map<string, string>();
-    const previousRows = await db.getAllAsync<{ id: string; languages: string }>(
+    const previousRows = await txn.getAllAsync<{ id: string; languages: string }>(
       "SELECT id, languages FROM iptv_library_channels WHERE languages != '[]'"
     );
     for (const row of previousRows) previousLanguages.set(row.id, row.languages);
 
-    await db.execAsync(`
+    await txn.execAsync(`
       DELETE FROM iptv_library_channels_fts;
       DELETE FROM iptv_library_channels;
     `);
 
-    const insertChannel = await db.prepareAsync(
+    const insertChannel = await txn.prepareAsync(
       'INSERT INTO iptv_library_channels (id, name, country, languages, categories, isNsfw, altNames) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
     try {
@@ -213,7 +226,7 @@ export async function syncIptvLibraryChannels(
       await insertChannel.finalizeAsync();
     }
 
-    const insertFts = await db.prepareAsync(
+    const insertFts = await txn.prepareAsync(
       'INSERT INTO iptv_library_channels_fts (id, name, altNames) VALUES (?, ?, ?)'
     );
     try {
@@ -228,15 +241,15 @@ export async function syncIptvLibraryChannels(
       await insertFts.finalizeAsync();
     }
 
-    await db.runAsync(
+    await txn.runAsync(
       'INSERT OR REPLACE INTO iptv_library_filters (kind, itemsJson) VALUES (?, ?)',
       ['countries', JSON.stringify(countries.map((item) => ({ code: item.code, name: item.name, flag: item.flag ?? '' })))]
     );
-    await db.runAsync(
+    await txn.runAsync(
       'INSERT OR REPLACE INTO iptv_library_filters (kind, itemsJson) VALUES (?, ?)',
       ['languages', JSON.stringify(languages.map((item) => ({ code: item.code, name: item.name })))]
     );
-    await db.runAsync(
+    await txn.runAsync(
       'INSERT OR REPLACE INTO iptv_library_filters (kind, itemsJson) VALUES (?, ?)',
       ['categories', JSON.stringify(categories.map((item) => ({ id: item.id, name: item.name })))]
     );
@@ -270,10 +283,10 @@ export async function syncIptvLibraryStreams(
     languagesByChannel.set(feed.channel, current);
   }
 
-  await db.withTransactionAsync(async () => {
-    await db.execAsync('DELETE FROM iptv_library_streams');
+  await withWriteTransaction(db, async (txn) => {
+    await txn.execAsync('DELETE FROM iptv_library_streams');
 
-    const updateChannelLanguage = await db.prepareAsync(
+    const updateChannelLanguage = await txn.prepareAsync(
       'UPDATE iptv_library_channels SET languages = ? WHERE id = ?'
     );
     try {
@@ -284,7 +297,7 @@ export async function syncIptvLibraryStreams(
       await updateChannelLanguage.finalizeAsync();
     }
 
-    const insertStream = await db.prepareAsync(
+    const insertStream = await txn.prepareAsync(
       'INSERT OR REPLACE INTO iptv_library_streams (channel, feed, title, url, referrer, userAgent, quality, labels) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
     try {
@@ -304,7 +317,7 @@ export async function syncIptvLibraryStreams(
       await insertStream.finalizeAsync();
     }
 
-    await db.runAsync(
+    await txn.runAsync(
       'INSERT OR REPLACE INTO iptv_library_meta (id, syncedAt) VALUES (1, ?)',
       [Math.floor(Date.now() / 1000)]
     );
@@ -449,6 +462,9 @@ export async function getIptvLibraryChannelIdsByCountry(db: SQLiteDatabase, coun
   return rows.map((row) => row.id);
 }
 
+/** 已结束超过 1 天的节目会在下次同步时清理。 */
+const EPG_RETENTION_SECONDS = 24 * 60 * 60;
+
 export type IptvEpgProgramme = {
   channel: string;
   start: number;
@@ -458,11 +474,37 @@ export type IptvEpgProgramme = {
   category: string;
 };
 
-export async function saveIptvEpgProgrammes(db: SQLiteDatabase, programmes: IptvEpgProgramme[]) {
+export async function saveIptvEpgProgrammes(db: SQLiteDatabase, programmes: IptvEpgProgramme[], now = Date.now() / 1000) {
   if (programmes.length === 0) return;
 
-  await db.withTransactionAsync(async () => {
-    const statement = await db.prepareAsync(
+  // 每个频道本次拿到的时间范围：先删掉范围内的旧节目（节目单变更后旧条目的 start 可能不同，
+  // INSERT OR REPLACE 覆盖不到），再插入。拉取失败的频道不在这里，不会被清空。
+  const rangeByChannel = new Map<string, { start: number; stop: number }>();
+  for (const programme of programmes) {
+    const range = rangeByChannel.get(programme.channel);
+    if (!range) {
+      rangeByChannel.set(programme.channel, { start: programme.start, stop: programme.stop });
+    } else {
+      range.start = Math.min(range.start, programme.start);
+      range.stop = Math.max(range.stop, programme.stop);
+    }
+  }
+
+  await withWriteTransaction(db, async (txn) => {
+    await txn.runAsync('DELETE FROM iptv_epg_programmes WHERE stop < ?', [Math.floor(now) - EPG_RETENTION_SECONDS]);
+
+    const deleteRange = await txn.prepareAsync(
+      'DELETE FROM iptv_epg_programmes WHERE channel = ? AND start < ? AND stop > ?'
+    );
+    try {
+      for (const [channel, range] of rangeByChannel) {
+        await deleteRange.executeAsync(channel, range.stop, range.start);
+      }
+    } finally {
+      await deleteRange.finalizeAsync();
+    }
+
+    const statement = await txn.prepareAsync(
       'INSERT OR REPLACE INTO iptv_epg_programmes (channel, start, stop, title, description, category) VALUES (?, ?, ?, ?, ?, ?)'
     );
     try {

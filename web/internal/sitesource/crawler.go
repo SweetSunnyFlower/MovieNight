@@ -222,7 +222,7 @@ func (c *Crawler) entriesFromSitemap(ctx context.Context) ([]homepageEntry, erro
 			continue
 		}
 		seen[match[1]] = true
-		entries = append(entries, homepageEntry{ID: match[1], DetailURL: item.Loc})
+		entries = append(entries, homepageEntry{ID: match[1], DetailURL: fmt.Sprintf("%s/sites/%s.html", c.baseURL, match[1])})
 	}
 	return entries, nil
 }

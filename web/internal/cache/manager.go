@@ -270,7 +270,7 @@ func validateAPKArchive(path string) error {
 }
 
 func (m *Manager) LocalPath(version, assetName string) (string, bool) {
-	if !safeSegment(version) || !safeSegment(assetName) {
+	if !safeSegment(version) || !safeSegment(assetName) || !servableAPKName(assetName) {
 		return "", false
 	}
 	path := filepath.Join(m.dir, "versions", version, assetName)
@@ -279,6 +279,14 @@ func (m *Manager) LocalPath(version, assetName string) (string, bool) {
 		return "", false
 	}
 	return path, true
+}
+
+// servableAPKName allows only finished APK files, never temp or metadata files.
+func servableAPKName(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".apk") &&
+		!strings.HasSuffix(lower, ".part") &&
+		!strings.HasSuffix(lower, ".meta.json")
 }
 
 func (m *Manager) ListCached() []CachedVersion {

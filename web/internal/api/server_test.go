@@ -417,3 +417,49 @@ func perform(handler http.Handler, method, path, body string, cookie *http.Cooki
 	handler.ServeHTTP(recorder, request)
 	return recorder
 }
+
+func newAuthOnlyServer() http.Handler {
+	sessions := auth.NewSessionManager([]byte("01234567890123456789012345678901"), time.Hour, false, "admin", "secret")
+	return New(nil, nil, nil, sessions, nil, nil, fstest.MapFS{}).Handler()
+}
+
+func TestAdminLoginRateLimit(t *testing.T) {
+	handler := newAuthOnlyServer()
+	for i := 0; i < loginMaxFailures; i++ {
+		if code := perform(handler, http.MethodPost, "/api/admin/login", `{"username":"admin","password":"x"}`, nil).Code; code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d", i, code)
+		}
+	}
+	if code := perform(handler, http.MethodPost, "/api/admin/login", `{"username":"admin","password":"secret"}`, nil).Code; code != http.StatusTooManyRequests {
+		t.Fatalf("blocked status = %d", code)
+	}
+}
+
+func TestAdminRejectsCrossOriginAndLogoutRevokes(t *testing.T) {
+	handler := newAuthOnlyServer()
+	request := httptest.NewRequest(http.MethodPost, "/api/admin/login", strings.NewReader(`{"username":"admin","password":"secret"}`))
+	request.Header.Set("Origin", "https://evil.example")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin login status = %d", recorder.Code)
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "/api/admin/login", strings.NewReader(`{"username":"admin","password":"secret"}`))
+	request.Header.Set("Origin", "http://"+request.Host)
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("same-origin login status = %d", recorder.Code)
+	}
+	cookie := recorder.Result().Cookies()[0]
+	if code := perform(handler, http.MethodGet, "/api/admin/session", "", cookie).Code; code != http.StatusOK {
+		t.Fatalf("session status = %d", code)
+	}
+	if code := perform(handler, http.MethodPost, "/api/admin/logout", "", cookie).Code; code != http.StatusOK {
+		t.Fatalf("logout status = %d", code)
+	}
+	if code := perform(handler, http.MethodGet, "/api/admin/session", "", cookie).Code; code != http.StatusUnauthorized {
+		t.Fatalf("session after logout status = %d", code)
+	}
+}

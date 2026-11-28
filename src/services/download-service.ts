@@ -11,6 +11,7 @@ import {
   deleteDownload as dbDeleteDownload,
   getAppSetting,
   getDownloadById,
+  getDownloadRequestedState,
   insertDownload,
   releaseDownloadLease,
   renewDownloadLease,
@@ -98,6 +99,7 @@ const HLS_URI_ATTR_RE = /URI="([^"]+)"/g;
 const DOWNLOAD_USER_AGENT = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 const FOREGROUND_PROGRESS_FLUSH_MS = 1000;
 const BACKGROUND_PROGRESS_FLUSH_MS = 2000;
+const REQUESTED_STATE_CHECK_MS = 1000;
 const FOREGROUND_LEASE_SECONDS = 60;
 const FOREGROUND_LEASE_RENEW_MS = 20_000;
 const STOP_WAIT_TIMEOUT_MS = 5000;
@@ -235,9 +237,14 @@ async function writeTextFile(file: any, text: string) {
   await file.write(text);
 }
 
+// UI 不读 hlsManifestJson，推给 React 前去掉，避免每次进度刷新都把大 JSON 塞进 state。
+function forListener(record: DownloadRecord | null): DownloadRecord | null {
+  return record ? { ...record, hlsManifestJson: '' } : null;
+}
+
 async function notifyRecord(db: SQLiteDatabase, id: string, listener?: DownloadChangeListener) {
   if (!listener) return;
-  listener(await getDownloadById(db, id));
+  listener(forListener(await getDownloadById(db, id)));
 }
 
 async function updateProgress(
@@ -257,7 +264,7 @@ async function updateProgress(
   const previous = partial.state === 'completed' ? await getDownloadById(db, id) : null;
   await updateDownloadProgress(db, id, partial);
   const updated = await getDownloadById(db, id);
-  if (listener) listener(updated);
+  if (listener) listener(forListener(updated));
 
   if (partial.state === 'completed' && previous?.state !== 'completed' && updated?.state === 'completed') {
     void notifyDownloadCompletedAsync(updated);
@@ -459,6 +466,7 @@ async function buildHlsManifest(playlistUrl: string, hlsDir: any, outputFile: an
   const usedNames = new Set<string>(['index.m3u8']);
   const localNameByUrl = new Map<string, string>();
   const resources: HlsManifestResource[] = [];
+  const enqueuedUrls = new Set<string>();
   const playlists: Array<{ fileName: string; content: string }> = [];
 
   const nextFileName = (url: string, fallbackExt = '.ts') => {
@@ -478,7 +486,8 @@ async function buildHlsManifest(playlistUrl: string, hlsDir: any, outputFile: an
 
   const enqueueResource = (resourceUrl: string, fallbackExt = '.ts') => {
     const fileName = nextFileName(resourceUrl, fallbackExt);
-    if (!resources.some((resource) => resource.url === resourceUrl)) {
+    if (!enqueuedUrls.has(resourceUrl)) {
+      enqueuedUrls.add(resourceUrl);
       resources.push({ url: resourceUrl, fileName });
     }
     return fileName;
@@ -644,6 +653,10 @@ export async function runHlsDownloadSlice({
   }
   if (!foreground) pending = pending.slice(0, maxSegments);
 
+  // 暂停/取消在本进程内会走 controller/signal 立即生效；这里只是兜底跨进程（后台 worker）
+  // 的状态变化，节流读取，避免每个分片都查一次库。
+  let lastRequestedStateCheck = 0;
+  let requestedStopped = false;
   const worker = async (workerControl: { fail: (error: unknown) => void; failed: () => boolean }) => {
     while (!workerControl.failed() && !stopped()) {
       if (Date.now() - startedAt >= deadlineMs) {
@@ -651,8 +664,14 @@ export async function runHlsDownloadSlice({
         return;
       }
 
-      const latest = await getDownloadById(db, record.id);
-      if (!latest || latest.requestedState !== 'running') return;
+      if (Date.now() - lastRequestedStateCheck >= REQUESTED_STATE_CHECK_MS) {
+        lastRequestedStateCheck = Date.now();
+        if ((await getDownloadRequestedState(db, record.id)) !== 'running') {
+          requestedStopped = true;
+          return;
+        }
+      }
+      if (requestedStopped) return;
       const resource = pending[nextIndex];
       nextIndex += 1;
       if (!resource) return;
@@ -938,7 +957,10 @@ export async function runDownloadInBackground(db: SQLiteDatabase, record: Downlo
   await updateDownloadProgress(db, record.id, { state: 'active', lastError: '' });
 
   let lastProgressFlush = 0;
+  // 兜底超时后原生任务可能仍在跑；置位后 onProgress 不再写 'active'，避免覆盖已持久化的状态。
+  let stopped = false;
   const { task, start } = await createFileDownloadTask(record.url, dest, parseHeaders(record.headersJson), ({ bytesWritten, totalBytes }) => {
+    if (stopped) return;
     if (!shouldFlushProgress(lastProgressFlush, BACKGROUND_PROGRESS_FLUSH_MS, bytesWritten >= totalBytes)) return;
     lastProgressFlush = Date.now();
     void updateDownloadProgress(db, record.id, { bytesWritten, totalBytes, state: 'active', lastError: '' });
@@ -956,12 +978,16 @@ export async function runDownloadInBackground(db: SQLiteDatabase, record: Downlo
   }, Math.max(0, deadlineMs));
   // 兜底：原生 pause 迟迟不回调时也要按时返回，避免超出系统给的后台时间。
   const timeoutPromise = new Promise<null>((resolve) => {
-    timeoutTimer = setTimeout(() => resolve(null), Math.max(0, deadlineMs) + STOP_WAIT_TIMEOUT_MS);
+    timeoutTimer = setTimeout(() => {
+      stopped = true;
+      resolve(null);
+    }, Math.max(0, deadlineMs) + STOP_WAIT_TIMEOUT_MS);
   });
 
   try {
     await finishFileTask(db, record.id, entry, Promise.race([taskPromise, timeoutPromise]));
   } finally {
+    stopped = true;
     clearTimeout(deadlineTimer);
     if (timeoutTimer) clearTimeout(timeoutTimer);
   }

@@ -289,12 +289,19 @@ export default function LivePlayerScreen() {
     setPlaybackFailed(false);
     setReconnecting(true);
     retryCountRef.current += 1;
+    const retryGen = loadGenRef.current;
     const timer = setTimeout(async () => {
+      if (retryGen !== loadGenRef.current) return;
       try {
         await replaceSource(currentSource);
+        if (retryGen !== loadGenRef.current) return;
         player.play();
       } catch (error) {
         console.warn('[LivePlayer] Retry failed:', error);
+        if (retryGen !== loadGenRef.current) return;
+        // replaceSource rejected without a player status transition, so this
+        // effect won't re-run; surface the failed/retry UI instead of a black screen.
+        setPlaybackFailed(true);
       }
       setReconnecting(false);
     }, 1600);

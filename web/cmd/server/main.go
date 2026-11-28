@@ -79,12 +79,16 @@ func main() {
 		cfg.Admin.Password,
 	)
 	server := api.New(releaseClient, cacheManager, stateStore, sessions, siteSources, siteStore, frontend)
+	server.SetPublicBaseURL(cfg.Server.PublicBaseURL)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Server.Listen,
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		// Upload, SSE and download handlers extend/clear deadlines per request.
+		// No global WriteTimeout: it would cut off SSE streams and slow downloads.
+		ReadTimeout: 60 * time.Second,
+		IdleTimeout: 120 * time.Second,
 	}
 
 	go func() {

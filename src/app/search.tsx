@@ -42,14 +42,11 @@ export default function SearchScreen() {
       const data = await searchVod(siteUrl, kw.trim());
       if (!requestRef.current.isCurrent(requestId)) return;
       setResults(data.list ?? []);
-      try {
-        await addSearchHistory(kw.trim(), siteUrl, siteName ?? '', data.list?.length ?? 0);
-      } catch (historyError) {
-        console.warn('[Search] Failed to save history:', historyError);
-      }
       if (!data.list || data.list.length === 0) {
         setErrorMsg(data.msg || '未找到相关影视');
       }
+      void addSearchHistory(kw.trim(), siteUrl, siteName ?? '', data.list?.length ?? 0)
+        .catch((historyError) => console.warn('[Search] Failed to save history:', historyError));
     } catch (err) {
       if (!requestRef.current.isCurrent(requestId)) return;
       console.error('[Search] Error:', err);

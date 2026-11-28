@@ -51,6 +51,8 @@ export default function DetailScreen() {
     const requestId = requestRef.current.next();
     setLoading(true);
     setErrorMsg('');
+    setDetail(null);
+    setEpisodes([]);
     fetchVodDetail(effectiveSiteUrl, id, controller.signal)
       .then((data) => {
         if (!requestRef.current.isCurrent(requestId)) return;

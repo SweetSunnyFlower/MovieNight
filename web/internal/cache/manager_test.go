@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -120,5 +121,23 @@ func TestManagerRejectsInvalidUploadWithoutReplacingCache(t *testing.T) {
 	stored, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(stored, content) {
 		t.Fatalf("original cache changed: err=%v", err)
+	}
+}
+
+func TestLocalPathRejectsNonAPK(t *testing.T) {
+	dir := t.TempDir()
+	manager := NewManager(dir, "http://localhost", 2, time.Minute, &http.Client{})
+	versionDir := filepath.Join(dir, "versions", "1.2.3")
+	if err := os.MkdirAll(versionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"app.apk", "app.apk.part", "app.apk.upload.part", "app.apk.meta.json", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(versionDir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, ok := manager.LocalPath("1.2.3", name)
+		if ok != (name == "app.apk") {
+			t.Fatalf("LocalPath(%q) ok = %v", name, ok)
+		}
 	}
 }

@@ -28,4 +28,8 @@ func TestSessionLifecycle(t *testing.T) {
 	if !manager.Valid(request) {
 		t.Fatal("issued session is invalid")
 	}
+	manager.Revoke()
+	if manager.Valid(request) {
+		t.Fatal("revoked session still valid")
+	}
 }

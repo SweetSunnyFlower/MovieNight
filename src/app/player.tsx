@@ -313,10 +313,35 @@ export default function PlayerScreen() {
     bufferedPosition: player.bufferedPosition,
   });
 
+  // Context callbacks and route-derived metadata are read through this ref so the
+  // coordinator (and the resolve effect depending on it) keeps a stable identity
+  // when e.g. a space switch swaps the watch-history callbacks.
+  const coordinatorDepsRef = useRef({
+    addWatchHistory,
+    updateWatchHistoryProgress,
+    episodeName,
+    fallbackTitle,
+    sourceIndex,
+    vodId,
+    vodNameParam,
+  });
+
   useEffect(() => {
     playbackContextRef.current = { rawUrl, siteUrl, detailUrl, sourceName, title };
     detailRef.current = detail;
   }, [detail, detailUrl, rawUrl, siteUrl, sourceName, title]);
+
+  useEffect(() => {
+    coordinatorDepsRef.current = {
+      addWatchHistory,
+      updateWatchHistoryProgress,
+      episodeName,
+      fallbackTitle,
+      sourceIndex,
+      vodId,
+      vodNameParam,
+    };
+  }, [addWatchHistory, episodeName, fallbackTitle, sourceIndex, updateWatchHistoryProgress, vodId, vodNameParam]);
 
   useEffect(() => {
     currentTimeRef.current = currentTime;
@@ -402,7 +427,7 @@ export default function PlayerScreen() {
       const results = await Promise.allSettled([
         setAppSetting(db, playbackProgressSettingKey(url), String(Math.floor(positionSeconds))),
         watchHistoryId
-          ? updateWatchHistoryProgress(
+          ? coordinatorDepsRef.current.updateWatchHistoryProgress(
               watchHistoryId,
               Math.round(positionSeconds * 1000),
               Math.round(durationSeconds * 1000)
@@ -417,6 +442,14 @@ export default function PlayerScreen() {
     recordStarted: async (result) => {
       const context = playbackContextRef.current;
       const currentDetail = detailRef.current;
+      const {
+        addWatchHistory,
+        episodeName,
+        fallbackTitle,
+        sourceIndex,
+        vodId,
+        vodNameParam,
+      } = coordinatorDepsRef.current;
       try {
         return await addWatchHistory({
           siteUrl: context.siteUrl ?? '',
@@ -435,7 +468,7 @@ export default function PlayerScreen() {
         return null;
       }
     },
-  }), [addWatchHistory, db, episodeName, fallbackTitle, player, sourceIndex, updateWatchHistoryProgress, vodId, vodNameParam]);
+  }), [db, player]);
 
   const flushPlaybackProgress = useCallback(async () => {
     if (progressSaveTimerRef.current) {
@@ -521,6 +554,8 @@ export default function PlayerScreen() {
       if (!cancelled && Number.isFinite(storedHeight)) {
         updateVideoHeight(storedHeight);
       }
+    }).catch((error) => {
+      console.warn('[Player] Failed to load stored player height:', error);
     });
     return () => {
       cancelled = true;
@@ -747,10 +782,17 @@ export default function PlayerScreen() {
       player.pause();
       await flushPlaybackProgress();
       coordinator.cancel();
+    } catch (error) {
+      // Callers fire-and-forget (void), so handle here instead of rethrowing.
+      console.warn('[Player] Failed to prepare episode switch:', error);
+      switchingEpisodeRef.current = false;
+      return;
+    }
+    try {
       await saveVideoHeight();
     } catch (error) {
-      switchingEpisodeRef.current = false;
-      throw error;
+      // Persisting the player height is non-critical; still switch episodes.
+      console.warn('[Player] Failed to save player height:', error);
     }
     router.replace({
       pathname: '/player',
