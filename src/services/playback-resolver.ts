@@ -1,5 +1,6 @@
 import type { VideoSource } from 'expo-video';
 import { requestWithTimeout } from '@/services/http';
+import { normalizeHttpUrl, originOfHttpUrl } from '@/utils/http-url';
 
 export type PlaybackKind = 'hls' | 'mp4' | 'flv' | 'direct' | 'unsupported';
 
@@ -83,20 +84,11 @@ function mediaKind(url: string): PlaybackKind {
   return 'direct';
 }
 
-function originOf(url?: string) {
-  if (!url) return '';
-  try {
-    return new URL(url).origin;
-  } catch {
-    return url.replace(/\/$/, '');
-  }
-}
-
 function buildPlaybackHeaders(referer?: string) {
   if (!referer) return undefined;
   return {
     Referer: referer,
-    Origin: originOf(referer),
+    Origin: originOfHttpUrl(referer),
     'User-Agent': PLAYBACK_USER_AGENT,
     Accept: '*/*',
   };
@@ -214,8 +206,8 @@ export async function resolvePlaybackUrl({
   title,
   signal,
 }: ResolvePlaybackUrlOptions): Promise<PlaybackResolveResult> {
-  const referer = detailUrl || siteUrl;
-  const baseUrl = detailUrl || siteUrl;
+  const referer = normalizeHttpUrl(detailUrl) || normalizeHttpUrl(siteUrl);
+  const baseUrl = referer;
   const originalUrl = url;
   const normalizedUrl = normalizePlaybackUri(url, baseUrl);
   const headers = buildPlaybackHeaders(referer);

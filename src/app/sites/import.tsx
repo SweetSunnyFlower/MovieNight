@@ -38,7 +38,10 @@ export default function ImportSitesScreen() {
 
   const existingUrls = useMemo(() => new Set(sites.map((site) => site.url)), [sites]);
   const existingUrlsRef = useRef(existingUrls);
-  existingUrlsRef.current = existingUrls;
+
+  useEffect(() => {
+    existingUrlsRef.current = existingUrls;
+  }, [existingUrls]);
 
   const load = useCallback(async (refresh: boolean) => {
     if (categoryBlocked) {
@@ -69,6 +72,7 @@ export default function ImportSitesScreen() {
   }, [category, categoryBlocked]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- entering this screen should immediately load remote site data
     void load(true);
   }, [load]);
 
@@ -104,7 +108,8 @@ export default function ImportSitesScreen() {
     try {
       for (const item of chosen) {
         if (existingUrls.has(item.apiBase)) continue;
-        await addSite(db, item.apiBase, item.name, item.description);
+        // 第三方描述不是站点详情 URL，不能写入 detail；播放器会把它当 Referer。
+        await addSite(db, item.apiBase, item.name, '');
       }
       await refreshSites();
       await dialog.alert('导入完成', `已导入 ${chosen.length} 个资源站`);

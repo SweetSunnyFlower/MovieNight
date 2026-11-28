@@ -23,6 +23,7 @@ import { getCurrentSpace } from '@/services/space-state';
 import { buildFileDownloadName } from '@/utils/download-path';
 import { runConcurrentWorkers } from '@/utils/concurrent-workers';
 import { selectHlsMasterVariant } from '@/utils/hls-master-playlist';
+import { normalizeHttpUrl, originOfHttpUrl } from '@/utils/http-url';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';
 
@@ -158,21 +159,12 @@ function extensionFromUrl(url: string, fallback = '.ts') {
   return match?.[0] ?? fallback;
 }
 
-function originOf(url?: string) {
-  if (!url) return '';
-  try {
-    return new URL(url).origin;
-  } catch {
-    return url.replace(/\/$/, '');
-  }
-}
-
 export function buildDownloadHeaders(options?: StartDownloadOptions) {
-  const referer = options?.detailUrl || options?.siteUrl;
+  const referer = normalizeHttpUrl(options?.detailUrl) || normalizeHttpUrl(options?.siteUrl);
   if (!referer) return undefined;
   return {
     Referer: referer,
-    Origin: originOf(referer),
+    Origin: originOfHttpUrl(referer),
     'User-Agent': DOWNLOAD_USER_AGENT,
     Accept: '*/*',
   };

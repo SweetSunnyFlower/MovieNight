@@ -46,4 +46,21 @@ describe('resolvePlaybackUrl', () => {
     expect(result.kind).toBe('hls');
     expect(result.playableUrl).toBe('https://site.example/streams/index.m3u8?token=abc');
   });
+
+  it('does not forward a site description as an HTTP referer', async () => {
+    const result = await resolvePlaybackUrl({
+      url: 'https://cdn.example/movie/index.m3u8',
+      siteUrl: '吉吉资源影视采集，每日更新内容。',
+    });
+
+    expect(result.playableUrl).toBe('https://cdn.example/movie/index.m3u8');
+    expect(result.headers).toBeUndefined();
+    expect(result.source).toEqual(expect.objectContaining({
+      uri: 'https://cdn.example/movie/index.m3u8',
+    }));
+    if (!result.source || typeof result.source !== 'object') {
+      throw new Error('expected an object video source');
+    }
+    expect(result.source.headers).toBeUndefined();
+  });
 });

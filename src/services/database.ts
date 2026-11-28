@@ -380,6 +380,13 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
   const siteColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(sites)');
   const existingSiteColumns = new Set(siteColumns.map((column) => column.name));
   await ensureColumn(db, 'sites', 'space', `TEXT NOT NULL DEFAULT 'normal'`, existingSiteColumns);
+  await db.runAsync(`
+    UPDATE sites
+    SET detail = ''
+    WHERE trim(detail) <> ''
+      AND lower(trim(detail)) NOT LIKE 'http://%'
+      AND lower(trim(detail)) NOT LIKE 'https://%'
+  `);
 
   const iptvSourceColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(iptv_sources)');
   const existingIptvSourceColumns = new Set(iptvSourceColumns.map((column) => column.name));
