@@ -171,6 +171,65 @@ func TestPublicVersionAndAdminFlow(t *testing.T) {
 	}
 }
 
+func TestAdminClearReleaseCache(t *testing.T) {
+	version := "1.0.0"
+	githubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"tag_name":"v` + version + `",
+			"name":"Movie Night v` + version + `",
+			"assets":[{"name":"app.apk","browser_download_url":"https://example.com/app.apk","size":3}]
+		}`))
+	}))
+	defer githubServer.Close()
+
+	releases := github.NewClientWithBase("owner", "repo", "", time.Hour, githubServer.Client(), githubServer.URL)
+	stateStore, _ := state.NewStore(t.TempDir() + "/state.json")
+	cacheManager := cache.NewManager(t.TempDir(), "https://movie.example.com", 3, time.Minute, githubServer.Client())
+	sessions := auth.NewSessionManager([]byte("01234567890123456789012345678901"), time.Hour, false, "admin", "secret")
+	frontend := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>admin</html>")}}
+	handler := New(releases, cacheManager, stateStore, sessions, nil, nil, fs.FS(frontend)).Handler()
+
+	response := perform(handler, http.MethodPost, "/api/admin/release/cache/clear", "", nil)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated clear status = %d", response.Code)
+	}
+
+	response = perform(handler, http.MethodPost, "/api/admin/login", `{"username":"admin","password":"secret"}`, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("login status = %d body=%s", response.Code, response.Body.String())
+	}
+	cookies := response.Result().Cookies()
+
+	response = perform(handler, http.MethodGet, "/api/admin/release", "", cookies[0])
+	if response.Code != http.StatusOK {
+		t.Fatalf("initial release status = %d body=%s", response.Code, response.Body.String())
+	}
+	var release adminReleaseResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &release); err != nil {
+		t.Fatal(err)
+	}
+	if release.Version != "1.0.0" {
+		t.Fatalf("initial version = %q", release.Version)
+	}
+
+	version = "1.1.0"
+	response = perform(handler, http.MethodPost, "/api/admin/release/cache/clear", "", cookies[0])
+	if response.Code != http.StatusOK {
+		t.Fatalf("clear status = %d body=%s", response.Code, response.Body.String())
+	}
+
+	response = perform(handler, http.MethodGet, "/api/admin/release", "", cookies[0])
+	if response.Code != http.StatusOK {
+		t.Fatalf("refreshed release status = %d body=%s", response.Code, response.Body.String())
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &release); err != nil {
+		t.Fatal(err)
+	}
+	if release.Version != "1.1.0" {
+		t.Fatalf("refreshed version = %q", release.Version)
+	}
+}
+
 func TestAdminSiteSourcesStreamReportsProgressAndPersistsRows(t *testing.T) {
 	var apiProbeCalls int
 	var sourceServer *httptest.Server

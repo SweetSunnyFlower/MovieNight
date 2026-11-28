@@ -2,7 +2,9 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   GitBranchIcon,
+  Loader2Icon,
   PackageIcon,
+  Trash2Icon,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -30,7 +32,17 @@ async function copyValue(value: string) {
   }
 }
 
-export function ReleaseCard({ release }: { release: AdminRelease }) {
+type ReleaseCardProps = {
+  release: AdminRelease
+  clearing: boolean
+  onClearCache: () => void
+}
+
+export function ReleaseCard({
+  release,
+  clearing,
+  onClearCache,
+}: ReleaseCardProps) {
   return (
     <Card>
       <CardHeader>
@@ -42,7 +54,22 @@ export function ReleaseCard({ release }: { release: AdminRelease }) {
           来自 GitHub Release 的最新正式版本。
         </CardDescription>
         <CardAction>
-          <Badge variant="outline">{release.tag}</Badge>
+          <div className="flex items-center gap-2">
+            <Badge variant="outline">{release.tag}</Badge>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={clearing}
+              onClick={onClearCache}>
+              {clearing ? (
+                <Loader2Icon data-icon="inline-start" className="animate-spin" />
+              ) : (
+                <Trash2Icon data-icon="inline-start" />
+              )}
+              {clearing ? "清空中" : "清空缓存"}
+            </Button>
+          </div>
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">

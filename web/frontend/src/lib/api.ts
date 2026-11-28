@@ -48,6 +48,10 @@ export const adminApi = {
   logout: () =>
     request<{ ok: boolean }>("/api/admin/logout", { method: "POST" }),
   release: () => request<AdminRelease>("/api/admin/release"),
+  clearReleaseCache: () =>
+    request<{ ok: boolean }>("/api/admin/release/cache/clear", {
+      method: "POST",
+    }),
   siteSources: (category: SiteSourceCategory, refresh = false) =>
     request<SiteSourceResult>(`/api/site-sources?category=${category}${refresh ? "&refresh=1" : ""}`),
   siteSourceSyncUrl: (category: SiteSourceCategory) =>

@@ -65,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/admin/logout", s.adminLogout)
 	mux.Handle("/api/admin/session", s.requireAdmin(http.HandlerFunc(s.adminSession)))
 	mux.Handle("/api/admin/release", s.requireAdmin(http.HandlerFunc(s.adminRelease)))
+	mux.Handle("/api/admin/release/cache/clear", s.requireAdmin(http.HandlerFunc(s.adminReleaseCacheClear)))
 	mux.Handle("/api/admin/cache/retry", s.requireAdmin(http.HandlerFunc(s.adminCacheRetry)))
 	mux.Handle("/api/admin/cache/upload", s.requireAdmin(http.HandlerFunc(s.adminCacheUpload)))
 	mux.Handle("/api/admin/force-update", s.requireAdmin(http.HandlerFunc(s.adminForceUpdate)))
@@ -625,6 +626,15 @@ func (s *Server) adminRelease(w http.ResponseWriter, r *http.Request) {
 		Cache:       s.cache.Status(release.Version, release.Asset),
 		Recent:      s.cache.ListCached(),
 	})
+}
+
+func (s *Server) adminReleaseCacheClear(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	s.releases.InvalidateCache()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) adminCacheRetry(w http.ResponseWriter, r *http.Request) {

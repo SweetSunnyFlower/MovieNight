@@ -138,6 +138,13 @@ func (c *Client) Latest(ctx context.Context) (*Release, error) {
 	return &copy, nil
 }
 
+func (c *Client) InvalidateCache() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cached = nil
+	c.fetchedAt = time.Time{}
+}
+
 func (c *Client) fallback(err error) (*Release, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

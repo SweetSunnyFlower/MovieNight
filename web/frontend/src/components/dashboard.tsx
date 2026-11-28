@@ -38,6 +38,7 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
   const [release, setRelease] = useState<AdminRelease | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [clearingReleaseCache, setClearingReleaseCache] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [forcePending, setForcePending] = useState(false)
@@ -92,6 +93,19 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
       handleError(err)
     } finally {
       setRetrying(false)
+    }
+  }
+
+  async function clearReleaseCache() {
+    setClearingReleaseCache(true)
+    try {
+      await adminApi.clearReleaseCache()
+      await loadRelease(true)
+      toast.success("最新发布缓存已清空")
+    } catch (err) {
+      handleError(err)
+    } finally {
+      setClearingReleaseCache(false)
     }
   }
 
@@ -204,7 +218,11 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
             ) : release ? (
               <>
                 <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,0.75fr)]">
-                  <ReleaseCard release={release} />
+                  <ReleaseCard
+                    release={release}
+                    clearing={clearingReleaseCache}
+                    onClearCache={() => void clearReleaseCache()}
+                  />
                   <div className="flex flex-col gap-6">
                     <CacheCard
                       release={release}

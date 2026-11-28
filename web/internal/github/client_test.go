@@ -67,3 +67,41 @@ func TestLatestFallsBackToCachedRelease(t *testing.T) {
 		t.Fatalf("unexpected fallback release: %+v", release)
 	}
 }
+
+func TestInvalidateCacheFetchesLatestRelease(t *testing.T) {
+	version := "1.0.0"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"tag_name":"v` + version + `",
+			"assets":[{"name":"app.apk","browser_download_url":"https://example.com/app.apk","size":12}]
+		}`))
+	}))
+	defer server.Close()
+
+	client := NewClientWithBase("owner", "repo", "", time.Hour, server.Client(), server.URL)
+	release, err := client.Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.Version != "1.0.0" {
+		t.Fatalf("first version = %q", release.Version)
+	}
+
+	version = "1.1.0"
+	release, err = client.Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.Version != "1.0.0" {
+		t.Fatalf("cached version = %q", release.Version)
+	}
+
+	client.InvalidateCache()
+	release, err = client.Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.Version != "1.1.0" {
+		t.Fatalf("refreshed version = %q", release.Version)
+	}
+}
