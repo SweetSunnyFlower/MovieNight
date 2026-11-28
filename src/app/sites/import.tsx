@@ -9,12 +9,21 @@ import { fetchOnlineSiteSources } from '@/services/site-sources';
 import { FlashList } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { Check, Circle, Globe2, Loader2, RefreshCw } from 'lucide-react-native';
+import { Check, Circle, Globe2, Loader2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 function firstParam(value?: string | string[]) {
   return Array.isArray(value) ? value[0] : value;
+}
+
+function availabilityOf(item: OnlineSiteSource) {
+  if (item.availability) return item.availability;
+  return item.valid ? 'available' : 'unknown';
+}
+
+function isImportable(item: OnlineSiteSource) {
+  return availabilityOf(item) !== 'unavailable';
 }
 
 export default function ImportSitesScreen() {
@@ -32,7 +41,6 @@ export default function ImportSitesScreen() {
   const [items, setItems] = useState<OnlineSiteSource[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
 
@@ -43,41 +51,38 @@ export default function ImportSitesScreen() {
     existingUrlsRef.current = existingUrls;
   }, [existingUrls]);
 
-  const load = useCallback(async (refresh: boolean) => {
+  const load = useCallback(async () => {
     if (categoryBlocked) {
       setItems([]);
       setSelected(new Set());
       setLoading(false);
-      setRefreshing(false);
       setError('X 站资源只能在隐藏空间内导入');
       return;
     }
-    if (refresh) setRefreshing(true);
-    else setLoading(true);
+    setLoading(true);
     setError('');
     try {
-      const result = await fetchOnlineSiteSources(category, refresh);
+      const result = await fetchOnlineSiteSources(category);
       setItems(result.items);
       setSelected(new Set(
         result.items
-          .filter((item) => item.valid && !existingUrlsRef.current.has(item.apiBase))
+          .filter((item) => isImportable(item) && !existingUrlsRef.current.has(item.apiBase))
           .map((item) => item.id)
       ));
     } catch (err) {
       setError(err instanceof Error ? err.message : '联网抓取失败');
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   }, [category, categoryBlocked]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- entering this screen should immediately load remote site data
-    void load(true);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- entering this screen should immediately load the server-side SQLite snapshot
+    void load();
   }, [load]);
 
   const selectableItems = useMemo(
-    () => items.filter((item) => item.valid && !existingUrls.has(item.apiBase)),
+    () => items.filter((item) => isImportable(item) && !existingUrls.has(item.apiBase)),
     [existingUrls, items]
   );
 
@@ -99,9 +104,9 @@ export default function ImportSitesScreen() {
   }, [selectableItems]);
 
   const importSelected = useCallback(async () => {
-    const chosen = items.filter((item) => selected.has(item.id) && item.valid);
+    const chosen = items.filter((item) => selected.has(item.id) && isImportable(item));
     if (chosen.length === 0) {
-      void dialog.alert('提示', '请先选择至少一个可用站点');
+      void dialog.alert('提示', '请先选择至少一个可导入站点');
       return;
     }
     setImporting(true);
@@ -121,23 +126,11 @@ export default function ImportSitesScreen() {
     }
   }, [db, dialog, existingUrls, items, refreshSites, router, selected]);
 
-  const right = (
-    <Pressable
-      style={styles.refreshButton}
-      onPress={() => void load(true)}
-      disabled={refreshing}
-      hitSlop={8}
-      accessibilityLabel="重新联网抓取">
-      <RefreshCw size={17} color={palette.text} strokeWidth={1.9} />
-    </Pressable>
-  );
-
   return (
     <View style={[styles.container, { backgroundColor: palette.background }]}>
       <ScreenHeader
         title="联网抓取站点"
-        subtitle={`${categoryLabel} · ${items.filter((item) => item.valid).length} 个可用站点`}
-        right={right}
+        subtitle={`${categoryLabel} · ${items.filter(isImportable).length} 个可导入站点`}
       />
       <View style={[styles.toolbar, { borderBottomColor: palette.border }]}>
         <Pressable onPress={toggleAll} disabled={selectableItems.length === 0}>
@@ -153,14 +146,14 @@ export default function ImportSitesScreen() {
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator color={palette.text} />
-          <Text style={[styles.centerText, { color: palette.secondaryText }]}>正在抓取并验证资源站…</Text>
+          <Text style={[styles.centerText, { color: palette.secondaryText }]}>正在加载资源站…</Text>
         </View>
       ) : error ? (
         <View style={styles.center}>
           <Text style={[styles.error, { color: palette.danger }]}>{error}</Text>
           <Pressable
             style={[styles.retryButton, { backgroundColor: palette.text }]}
-            onPress={() => void load(true)}>
+            onPress={() => void load()}>
             <Text style={[styles.retryText, { color: palette.inverseText }]}>重试</Text>
           </Pressable>
         </View>
@@ -173,17 +166,18 @@ export default function ImportSitesScreen() {
           renderItem={({ item }) => {
             const alreadyExists = existingUrls.has(item.apiBase);
             const checked = selected.has(item.id);
+            const availability = availabilityOf(item);
             return (
               <Pressable
                 style={[styles.row, { borderBottomColor: palette.border }]}
                 onPress={() => {
-                  if (item.valid && !alreadyExists) toggleItem(item.id);
+                  if (availability !== 'unavailable' && !alreadyExists) toggleItem(item.id);
                 }}
-                disabled={!item.valid || alreadyExists}>
+                disabled={availability === 'unavailable' || alreadyExists}>
                 <View style={styles.checkSlot}>
                   {alreadyExists ? (
                     <Text style={[styles.existsText, { color: palette.accent }]}>已添加</Text>
-                  ) : item.valid ? (
+                  ) : availability !== 'unavailable' ? (
                     checked
                       ? <Check size={20} color={palette.text} strokeWidth={2.2} />
                       : <Circle size={18} color={palette.secondaryText} strokeWidth={1.5} />
@@ -198,9 +192,19 @@ export default function ImportSitesScreen() {
                     </Text>
                     <Text style={[
                       styles.status,
-                      { color: item.valid ? palette.success : palette.danger },
+                      {
+                        color: availability === 'available'
+                          ? palette.success
+                          : availability === 'unavailable'
+                            ? palette.danger
+                            : palette.secondaryText,
+                      },
                     ]}>
-                      {item.valid ? '可用' : '不可用'}
+                      {availability === 'available'
+                        ? '可用'
+                        : availability === 'unavailable'
+                          ? '不可用'
+                          : '未知'}
                     </Text>
                   </View>
                   <Text style={[styles.url, { color: palette.secondaryText }]} numberOfLines={1}>
@@ -257,7 +261,6 @@ const darkPalette = {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  refreshButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   toolbar: {
     minHeight: 48,
     paddingHorizontal: 16,

@@ -52,18 +52,20 @@ export const adminApi = {
     request<SiteSourceResult>(`/api/site-sources?category=${category}${refresh ? "&refresh=1" : ""}`),
   siteSourceSyncUrl: (category: SiteSourceCategory) =>
     `/api/admin/site-sources/sync-stream?category=${encodeURIComponent(category)}`,
-  createSiteSource: (item: Omit<SiteSourceItem, "id" | "error"> & { category: SiteSourceCategory }) =>
+  createSiteSource: (item: Omit<SiteSourceItem, "id" | "error" | "availability" | "checkedAt" | "valid"> & { category: SiteSourceCategory }) =>
     request<SiteSourceItem>("/api/admin/site-sources", {
       method: "POST",
       body: JSON.stringify(item),
     }),
-  updateSiteSource: (id: string, item: Omit<SiteSourceItem, "id" | "error"> & { category: SiteSourceCategory }) =>
+  updateSiteSource: (id: string, item: Omit<SiteSourceItem, "id" | "error" | "availability" | "checkedAt" | "valid"> & { category: SiteSourceCategory }) =>
     request<{ ok: boolean }>(`/api/admin/site-sources/${id}`, {
       method: "PUT",
       body: JSON.stringify(item),
     }),
   deleteSiteSource: (id: string) =>
     request<{ ok: boolean }>(`/api/admin/site-sources/${id}`, { method: "DELETE" }),
+  probeSiteSource: (id: string) =>
+    request<SiteSourceItem>(`/api/admin/site-sources/${id}/probe`, { method: "POST" }),
   retryCache: () =>
     request<CacheState>("/api/admin/cache/retry", { method: "POST" }),
   setForceUpdate: (enabled: boolean) =>

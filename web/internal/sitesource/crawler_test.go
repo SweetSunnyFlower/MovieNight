@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func TestCrawlerExtractsValidatedAPIBase(t *testing.T) {
+func TestCrawlerExtractsAPIBase(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -50,14 +50,60 @@ func TestCrawlerExtractsValidatedAPIBase(t *testing.T) {
 		t.Fatalf("items = %d", len(result.Items))
 	}
 	item := result.Items[0]
-	if item.Name != "巨量资源" || !item.Valid {
+	if item.Name != "巨量资源" {
 		t.Fatalf("unexpected item: %+v", item)
 	}
 	if item.APIBase != server.URL+"/api/provide/vod/" {
 		t.Fatalf("api base = %q", item.APIBase)
 	}
-	if len(progresses) != 2 || progresses[0].Stage != "start" || progresses[1].Completed != 1 {
+	if len(progresses) != 2 || progresses[0].Stage != "start" || progresses[1].Completed != 1 || progresses[1].Item == nil {
 		t.Fatalf("progresses = %+v", progresses)
+	}
+}
+
+func TestCrawlerDoesNotProbeAPIBaseDuringSync(t *testing.T) {
+	var apiCalls atomic.Int32
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprintf(w, `<html><body><i id="term-6"></i>
+				<a href="%s/sites/760.html">site</a>
+				<i id="term-5"></i></body></html>`, server.URL)
+		case "/sites/760.html":
+			fmt.Fprintf(w, `<html><head><meta name="description" content="影视采集"></head><body>
+				<h1 class="site-name">待探测资源</h1>
+				<a href="/archives/favorites/filmtelevisionresources">影视资源</a>
+				<p>%s/api/provide/vod/?ac=list</p>
+				</body></html>`, server.URL)
+		case "/api/provide/vod/":
+			apiCalls.Add(1)
+			http.Error(w, "probe should not run", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	crawler := New(server.URL, server.Client())
+	var progressWithItem *Progress
+	result, err := crawler.FetchWithProgress(context.Background(), func(progress Progress) {
+		if progress.Item != nil {
+			copied := progress
+			progressWithItem = &copied
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if apiCalls.Load() != 0 {
+		t.Fatalf("API was probed %d times during sync", apiCalls.Load())
+	}
+	if len(result.Items) != 1 || result.Items[0].APIBase != server.URL+"/api/provide/vod/" {
+		t.Fatalf("items = %+v", result.Items)
+	}
+	if progressWithItem == nil || progressWithItem.Item == nil || progressWithItem.Item.Name != "待探测资源" {
+		t.Fatalf("progress item = %+v", progressWithItem)
 	}
 }
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
+  ActivityIcon,
   CopyIcon,
   Globe2Icon,
   Loader2Icon,
@@ -40,16 +41,12 @@ import {
 } from "@/components/ui/dialog"
 import {
   Field,
-  FieldContent,
-  FieldDescription,
   FieldGroup,
   FieldLabel,
-  FieldTitle,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Switch } from "@/components/ui/switch"
 import {
   Table,
   TableBody,
@@ -69,24 +66,32 @@ type EditorState = {
   rootUrl: string
   apiBase: string
   description: string
-  valid: boolean
 }
 
 type SyncProgress = {
-  stage: "start" | "progress" | "saving" | "done"
+  stage: "start" | "progress" | "done"
   total: number
   completed: number
-  valid: number
-  invalid: number
   current?: string
 }
+
+type BatchProbeProgress = {
+  completed: number
+  total: number
+}
+
+const BATCH_PROBE_CONCURRENCY = 4
 
 const emptyEditor: EditorState = {
   name: "",
   rootUrl: "",
   apiBase: "",
   description: "",
-  valid: true,
+}
+
+function mergeSiteSource(items: SiteSourceItem[], item: SiteSourceItem) {
+  return [...items.filter((current) => current.id !== item.id), item]
+    .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"))
 }
 
 function parseStreamMessage<T>(event: Event): T | null {
@@ -115,6 +120,9 @@ export function SiteSourcesPanel() {
   const [saving, setSaving] = useState(false)
   const [deleteItem, setDeleteItem] = useState<SiteSourceItem | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [probingIds, setProbingIds] = useState<Set<string>>(new Set())
+  const [batchProbeProgress, setBatchProbeProgress] =
+    useState<BatchProbeProgress | null>(null)
 
   const load = useCallback(async (nextCategory: SiteSourceCategory) => {
     setLoading(true)
@@ -141,7 +149,8 @@ export function SiteSourcesPanel() {
 
   useEffect(() => () => closeStream(), [closeStream])
 
-  const validCount = data?.items.filter((item) => item.valid).length ?? 0
+  const availableCount =
+    data?.items.filter((item) => item.availability === "available").length ?? 0
   const progressPercent =
     syncProgress && syncProgress.total > 0
       ? Math.min(100, Math.round((syncProgress.completed / syncProgress.total) * 100))
@@ -165,14 +174,29 @@ export function SiteSourcesPanel() {
       stage: "start",
       total: 0,
       completed: 0,
-      valid: 0,
-      invalid: 0,
     })
 
     const source = new EventSource(adminApi.siteSourceSyncUrl(syncCategory), {
       withCredentials: true,
     })
     streamRef.current = source
+
+    source.addEventListener("reset", () => {
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.map((item) => ({
+                ...item,
+                availability: "unknown",
+                checkedAt: undefined,
+                valid: false,
+                error: undefined,
+              })),
+            }
+          : current,
+      )
+    })
 
     source.addEventListener("start", (event) => {
       const payload = parseStreamMessage<{ total: number }>(event)
@@ -181,28 +205,29 @@ export function SiteSourcesPanel() {
         stage: "start",
         total: payload.total,
         completed: 0,
-        valid: 0,
-        invalid: 0,
       })
     })
 
     source.addEventListener("progress", (event) => {
-      const payload = parseStreamMessage<Omit<SyncProgress, "stage">>(event)
+      const payload = parseStreamMessage<
+        Omit<SyncProgress, "stage"> & { item?: SiteSourceItem }
+      >(event)
       if (!payload) return
-      setSyncProgress({ ...payload, stage: "progress" })
-    })
-
-    source.addEventListener("saving", () => {
-      setSyncProgress((current) =>
-        current ? { ...current, stage: "saving" } : current,
-      )
+      const { item, ...progress } = payload
+      setSyncProgress({ ...progress, stage: "progress" })
+      if (item) {
+        setData((current) => ({
+          category: current?.category ?? syncCategory,
+          source: current?.source ?? "",
+          fetchedAt: new Date().toISOString(),
+          items: mergeSiteSource(current?.items ?? [], item),
+        }))
+      }
     })
 
     source.addEventListener("done", (event) => {
       const payload = parseStreamMessage<{
         total: number
-        valid: number
-        invalid: number
         items: number
       }>(event)
       closeStream()
@@ -210,25 +235,10 @@ export function SiteSourcesPanel() {
         stage: "done",
         total: payload?.total ?? current?.total ?? 0,
         completed: payload?.total ?? current?.total ?? 0,
-        valid: payload?.valid ?? current?.valid ?? 0,
-        invalid: payload?.invalid ?? current?.invalid ?? 0,
       }))
-      void (async () => {
-        try {
-          const result = await adminApi.siteSources(syncCategory)
-          if (categoryRef.current !== syncCategory) return
-          setData(result)
-          toast.success(`同步完成，已更新 ${result.items.length} 个站点`)
-        } catch (err) {
-          if (categoryRef.current !== syncCategory) return
-          setError(err instanceof Error ? err.message : "同步完成，但刷新列表失败")
-        } finally {
-          if (categoryRef.current === syncCategory) {
-            setRefreshing(false)
-            setSyncProgress(null)
-          }
-        }
-      })()
+      toast.success(`同步完成，已解析 ${payload?.items ?? 0} 个站点`)
+      setRefreshing(false)
+      setSyncProgress(null)
     })
 
     source.addEventListener("error", (event) => {
@@ -255,7 +265,6 @@ export function SiteSourcesPanel() {
       rootUrl: item.rootUrl,
       apiBase: item.apiBase,
       description: item.description,
-      valid: item.valid,
     })
     setEditorOpen(true)
   }
@@ -274,7 +283,6 @@ export function SiteSourcesPanel() {
         rootUrl: editor.rootUrl.trim(),
         apiBase: editor.apiBase.trim(),
         description: editor.description.trim(),
-        valid: editor.valid,
       }
       if (editing) {
         await adminApi.updateSiteSource(editing.id, payload)
@@ -316,6 +324,90 @@ export function SiteSourcesPanel() {
     }
   }
 
+  async function probeItem(item: SiteSourceItem) {
+    if (batchProbeProgress || probingIds.size > 0 || refreshing) return
+    setProbingIds(new Set([item.id]))
+    try {
+      const result = await adminApi.probeSiteSource(item.id)
+      setData((current) =>
+        current
+          ? { ...current, items: mergeSiteSource(current.items, result) }
+          : current,
+      )
+      if (result.availability === "available") {
+        toast.success(`「${result.name}」探测可用`)
+      } else {
+        toast.error(`「${result.name}」探测不可用：${result.error || "未知错误"}`)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "探测失败")
+    } finally {
+      setProbingIds(new Set())
+    }
+  }
+
+  async function probeAllItems() {
+    if (
+      batchProbeProgress
+      || probingIds.size > 0
+      || refreshing
+      || !data?.items.length
+    ) {
+      return
+    }
+
+    const targetCategory = category
+    const items = [...data.items]
+    setBatchProbeProgress({ completed: 0, total: items.length })
+    let nextIndex = 0
+    let completed = 0
+    let available = 0
+    let unavailable = 0
+    let failed = 0
+
+    const workers = Array.from(
+      { length: Math.min(BATCH_PROBE_CONCURRENCY, items.length) },
+      async () => {
+        while (nextIndex < items.length) {
+          const item = items[nextIndex]
+          nextIndex += 1
+          setProbingIds((current) => new Set(current).add(item.id))
+          try {
+            const result = await adminApi.probeSiteSource(item.id)
+            if (categoryRef.current === targetCategory) {
+              setData((current) =>
+                current
+                  ? { ...current, items: mergeSiteSource(current.items, result) }
+                  : current,
+              )
+            }
+            if (result.availability === "available") available += 1
+            else unavailable += 1
+          } catch {
+            failed += 1
+          } finally {
+            completed += 1
+            setProbingIds((current) => {
+              const next = new Set(current)
+              next.delete(item.id)
+              return next
+            })
+            setBatchProbeProgress({ completed, total: items.length })
+          }
+        }
+      },
+    )
+
+    await Promise.all(workers)
+    setBatchProbeProgress(null)
+    setProbingIds(new Set())
+    if (categoryRef.current === targetCategory) {
+      const message = `批量探测完成：可用 ${available}，不可用 ${unavailable}`
+      if (failed > 0) toast.warning(`${message}，失败 ${failed}`)
+      else toast.success(message)
+    }
+  }
+
   return (
     <>
       <Card>
@@ -334,12 +426,20 @@ export function SiteSourcesPanel() {
               value={category}
               onValueChange={(value) => changeCategory(value as SiteSourceCategory)}>
               <TabsList variant="line">
-                <TabsTrigger value="video">影视资源</TabsTrigger>
-                <TabsTrigger value="x">X 站资源</TabsTrigger>
+                <TabsTrigger
+                  value="video"
+                  disabled={refreshing || batchProbeProgress !== null}>
+                  影视资源
+                </TabsTrigger>
+                <TabsTrigger
+                  value="x"
+                  disabled={refreshing || batchProbeProgress !== null}>
+                  X 站资源
+                </TabsTrigger>
               </TabsList>
             </Tabs>
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="secondary">{validCount} 个可用</Badge>
+              <Badge variant="secondary">{availableCount} 个可用</Badge>
               <span className="text-xs text-muted-foreground">
                 {data?.fetchedAt ? `最近更新 ${formatDate(data.fetchedAt)}` : "数据库中暂无记录"}
               </span>
@@ -350,7 +450,32 @@ export function SiteSourcesPanel() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={refreshing || loading}
+                disabled={
+                  refreshing
+                  || loading
+                  || probingIds.size > 0
+                  || batchProbeProgress !== null
+                  || !data?.items.length
+                }
+                onClick={() => void probeAllItems()}>
+                {batchProbeProgress ? (
+                  <Loader2Icon data-icon="inline-start" className="animate-spin" />
+                ) : (
+                  <ActivityIcon data-icon="inline-start" />
+                )}
+                {batchProbeProgress
+                  ? `探测中 ${batchProbeProgress.completed}/${batchProbeProgress.total}`
+                  : "批量探测"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  refreshing
+                  || loading
+                  || probingIds.size > 0
+                  || batchProbeProgress !== null
+                }
                 onClick={startSync}>
                 <RefreshCwIcon
                   data-icon="inline-start"
@@ -365,18 +490,16 @@ export function SiteSourcesPanel() {
             <div className="flex flex-col gap-2 border bg-muted/30 p-4" aria-live="polite">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-medium">
-                  {syncProgress.stage === "saving"
-                    ? "正在更新站点数据"
-                    : `正在同步 ${syncProgress.completed} / ${syncProgress.total}`}
+                  正在同步 {syncProgress.completed} / {syncProgress.total}
                 </span>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {syncProgress.stage === "saving" ? "100%" : `${progressPercent}%`}
+                  {progressPercent}%
                 </span>
               </div>
-              <Progress value={syncProgress.stage === "saving" ? 100 : progressPercent} />
+              <Progress value={progressPercent} />
               <p className="text-xs text-muted-foreground">
                 {syncProgress.current
-                  ? `当前：${syncProgress.current} · 可用 ${syncProgress.valid} · 不可用 ${syncProgress.invalid}`
+                  ? `当前：${syncProgress.current}`
                   : "正在连接资源站，等待站点数据…"}
               </p>
             </div>
@@ -412,7 +535,7 @@ export function SiteSourcesPanel() {
                   <TableHead>状态</TableHead>
                   <TableHead>API 地址</TableHead>
                   <TableHead className="w-[32%]">说明</TableHead>
-                  <TableHead className="w-20 text-right">操作</TableHead>
+                  <TableHead className="w-36 text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -422,9 +545,27 @@ export function SiteSourcesPanel() {
                       {item.name || `站点 ${item.id}`}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={item.valid ? "default" : "destructive"}>
-                        {item.valid ? "可用" : "不可用"}
-                      </Badge>
+                      <div className="flex flex-col items-start gap-1">
+                        <Badge
+                          variant={
+                            item.availability === "available"
+                              ? "default"
+                              : item.availability === "unavailable"
+                                ? "destructive"
+                                : "secondary"
+                          }>
+                          {item.availability === "available"
+                            ? "可用"
+                            : item.availability === "unavailable"
+                              ? "不可用"
+                              : "未知"}
+                        </Badge>
+                        {item.error ? (
+                          <span className="line-clamp-2 max-w-40 text-xs text-destructive">
+                            {item.error}
+                          </span>
+                        ) : null}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <div className="flex max-w-72 items-center gap-1">
@@ -449,6 +590,22 @@ export function SiteSourcesPanel() {
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={
+                            probingIds.size > 0
+                            || refreshing
+                            || batchProbeProgress !== null
+                          }
+                          onClick={() => void probeItem(item)}>
+                          {probingIds.has(item.id) ? (
+                            <Loader2Icon data-icon="inline-start" className="animate-spin" />
+                          ) : (
+                            <ActivityIcon data-icon="inline-start" />
+                          )}
+                          {probingIds.has(item.id) ? "探测中" : "探测"}
+                        </Button>
                         <Button
                           size="icon-sm"
                           variant="ghost"
@@ -523,16 +680,6 @@ export function SiteSourcesPanel() {
                   id="site-description"
                   value={editor.description}
                   onChange={(event) => setEditor((current) => ({ ...current, description: event.target.value }))}
-                />
-              </Field>
-              <Field orientation="horizontal">
-                <FieldContent>
-                  <FieldTitle>接口可用</FieldTitle>
-                  <FieldDescription>关闭后会标记为不可用。</FieldDescription>
-                </FieldContent>
-                <Switch
-                  checked={editor.valid}
-                  onCheckedChange={(value) => setEditor((current) => ({ ...current, valid: value }))}
                 />
               </Field>
             </FieldGroup>

@@ -1,10 +1,14 @@
+export type SiteSourceAvailability = 'unknown' | 'available' | 'unavailable';
+
 export type OnlineSiteSource = {
   id: string;
   name: string;
   rootUrl: string;
   apiBase: string;
   description: string;
-  valid: boolean;
+  availability?: SiteSourceAvailability;
+  checkedAt?: number;
+  valid?: boolean;
   error?: string;
 };
 

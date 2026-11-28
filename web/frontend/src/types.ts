@@ -40,6 +40,7 @@ export type Session = {
 }
 
 export type SiteSourceCategory = "video" | "x"
+export type SiteSourceAvailability = "unknown" | "available" | "unavailable"
 
 export type SiteSourceItem = {
   id: string
@@ -47,6 +48,8 @@ export type SiteSourceItem = {
   rootUrl: string
   apiBase: string
   description: string
+  availability: SiteSourceAvailability
+  checkedAt?: number
   valid: boolean
   error?: string
 }

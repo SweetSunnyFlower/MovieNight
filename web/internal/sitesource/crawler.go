@@ -43,7 +43,6 @@ type Item struct {
 	RootURL     string `json:"rootUrl"`
 	APIBase     string `json:"apiBase"`
 	Description string `json:"description"`
-	Valid       bool   `json:"valid"`
 	Error       string `json:"error,omitempty"`
 }
 
@@ -58,9 +57,8 @@ type Progress struct {
 	Stage     string `json:"stage"`
 	Total     int    `json:"total"`
 	Completed int    `json:"completed"`
-	Valid     int    `json:"valid"`
-	Invalid   int    `json:"invalid"`
 	Current   string `json:"current,omitempty"`
+	Item      *Item  `json:"item,omitempty"`
 }
 
 type Crawler struct {
@@ -129,7 +127,7 @@ func (c *Crawler) crawl(ctx context.Context, onProgress func(Progress)) (Result,
 	sem := make(chan struct{}, crawlConcurrency)
 	var wg sync.WaitGroup
 	var progressMu sync.Mutex
-	completed, valid, invalid := 0, 0, 0
+	completed := 0
 	for index, entry := range entries {
 		index, entry := index, entry
 		wg.Add(1)
@@ -141,18 +139,13 @@ func (c *Crawler) crawl(ctx context.Context, onProgress func(Progress)) (Result,
 			if onProgress != nil {
 				progressMu.Lock()
 				completed++
-				if items[index].Valid {
-					valid++
-				} else {
-					invalid++
-				}
+				item := items[index]
 				progress := Progress{
 					Stage:     "progress",
 					Total:     len(entries),
 					Completed: completed,
-					Valid:     valid,
-					Invalid:   invalid,
 					Current:   items[index].Name,
+					Item:      &item,
 				}
 				progressMu.Unlock()
 				onProgress(progress)
@@ -237,7 +230,7 @@ func (c *Crawler) entriesFromSitemap(ctx context.Context) ([]homepageEntry, erro
 func (c *Crawler) crawlDetail(ctx context.Context, entry homepageEntry) Item {
 	content, err := c.get(ctx, entry.DetailURL)
 	if err != nil {
-		return Item{ID: entry.ID, RootURL: entry.DetailURL, Valid: false, Error: err.Error()}
+		return Item{ID: entry.ID, RootURL: entry.DetailURL, Error: err.Error()}
 	}
 	name := firstMatch(nameRe, content)
 	name = cleanText(name)
@@ -262,15 +255,13 @@ func (c *Crawler) crawlDetail(ctx context.Context, entry homepageEntry) Item {
 			continue
 		}
 		item.APIBase = base
-		if err := c.validate(ctx, base); err == nil {
-			item.Valid = true
-			item.Error = ""
-			return item
-		} else {
-			item.Error = err.Error()
-		}
+		return item
 	}
 	return item
+}
+
+func (c *Crawler) Probe(ctx context.Context, apiBase string) error {
+	return c.validate(ctx, apiBase)
 }
 
 func (c *Crawler) validate(ctx context.Context, base string) error {

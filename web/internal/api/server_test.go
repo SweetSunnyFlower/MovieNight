@@ -132,6 +132,7 @@ func TestPublicVersionAndAdminFlow(t *testing.T) {
 }
 
 func TestAdminSiteSourcesStreamReportsProgressAndPersistsRows(t *testing.T) {
+	var apiProbeCalls int
 	var sourceServer *httptest.Server
 	sourceServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -146,6 +147,7 @@ func TestAdminSiteSourcesStreamReportsProgressAndPersistsRows(t *testing.T) {
 				<p>%s/api/provide/vod/?ac=list</p>
 				</body></html>`, sourceServer.URL)
 		case "/api/provide/vod/":
+			apiProbeCalls++
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"class":[{"type_id":1,"type_name":"电影"}]}`))
 		default:
@@ -202,9 +204,9 @@ func TestAdminSiteSourcesStreamReportsProgressAndPersistsRows(t *testing.T) {
 		"event: progress",
 		`"completed":1`,
 		`"current":"巨量资源"`,
-		"event: saving",
+		`"availability":"unknown"`,
+		`"item":{"id":"1","name":"巨量资源"`,
 		"event: done",
-		`"valid":1`,
 	} {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("stream body missing %q:\n%s", expected, body)
@@ -215,8 +217,29 @@ func TestAdminSiteSourcesStreamReportsProgressAndPersistsRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || records[0].Name != "巨量资源" || !records[0].Valid {
+	if len(records) != 1 || records[0].Name != "巨量资源" || records[0].Availability != sitesource.AvailabilityUnknown {
 		t.Fatalf("persisted records = %+v", records)
+	}
+	if apiProbeCalls != 0 {
+		t.Fatalf("sync probed the API %d times", apiProbeCalls)
+	}
+
+	response = perform(
+		handler,
+		http.MethodPost,
+		fmt.Sprintf("/api/admin/site-sources/%d/probe", records[0].ID),
+		"",
+		cookies[0],
+	)
+	if response.Code != http.StatusOK {
+		t.Fatalf("probe status = %d body=%s", response.Code, response.Body.String())
+	}
+	var probed siteSourceItem
+	if err := json.Unmarshal(response.Body.Bytes(), &probed); err != nil {
+		t.Fatal(err)
+	}
+	if probed.Availability != string(sitesource.AvailabilityAvailable) || apiProbeCalls != 1 {
+		t.Fatalf("probe response = %+v, calls=%d", probed, apiProbeCalls)
 	}
 }
 

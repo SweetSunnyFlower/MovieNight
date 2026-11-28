@@ -1,7 +1,10 @@
 package api
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -110,13 +113,15 @@ func (s *Server) publicSiteSources(w http.ResponseWriter, r *http.Request) {
 }
 
 type siteSourceItem struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	RootURL     string `json:"rootUrl"`
-	APIBase     string `json:"apiBase"`
-	Description string `json:"description"`
-	Valid       bool   `json:"valid"`
-	Error       string `json:"error,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	RootURL      string `json:"rootUrl"`
+	APIBase      string `json:"apiBase"`
+	Description  string `json:"description"`
+	Availability string `json:"availability"`
+	Valid        bool   `json:"valid"`
+	Error        string `json:"error,omitempty"`
+	CheckedAt    int64  `json:"checkedAt,omitempty"`
 }
 
 type siteSourceResponse struct {
@@ -133,15 +138,7 @@ func buildSiteSourceResult(category string, records []sitesource.Record) siteSou
 		if record.UpdatedAt > latest {
 			latest = record.UpdatedAt
 		}
-		items = append(items, siteSourceItem{
-			ID:          strconv.FormatInt(record.ID, 10),
-			Name:        record.Name,
-			RootURL:     record.RootURL,
-			APIBase:     record.APIBase,
-			Description: record.Description,
-			Valid:       record.Valid,
-			Error:       record.Error,
-		})
+		items = append(items, buildSiteSourceItem(record))
 	}
 	result := siteSourceResponse{
 		Category: category,
@@ -154,13 +151,26 @@ func buildSiteSourceResult(category string, records []sitesource.Record) siteSou
 	return result
 }
 
+func buildSiteSourceItem(record sitesource.Record) siteSourceItem {
+	return siteSourceItem{
+		ID:           strconv.FormatInt(record.ID, 10),
+		Name:         record.Name,
+		RootURL:      record.RootURL,
+		APIBase:      record.APIBase,
+		Description:  record.Description,
+		Availability: string(record.Availability),
+		Valid:        record.Availability == sitesource.AvailabilityAvailable,
+		Error:        record.Error,
+		CheckedAt:    record.CheckedAt,
+	}
+}
+
 type siteSourceMutation struct {
 	Category    string `json:"category"`
 	Name        string `json:"name"`
 	RootURL     string `json:"rootUrl"`
 	APIBase     string `json:"apiBase"`
 	Description string `json:"description"`
-	Valid       bool   `json:"valid"`
 }
 
 func (s *Server) adminSiteSources(w http.ResponseWriter, r *http.Request) {
@@ -200,7 +210,6 @@ func (s *Server) adminSiteSources(w http.ResponseWriter, r *http.Request) {
 		RootURL:     strings.TrimSpace(body.RootURL),
 		APIBase:     strings.TrimSpace(body.APIBase),
 		Description: strings.TrimSpace(body.Description),
-		Valid:       body.Valid,
 	})
 	if err != nil {
 		writeError(w, http.StatusConflict, "站点已存在或保存失败")
@@ -214,15 +223,17 @@ type siteSourceStreamStart struct {
 	Total    int    `json:"total"`
 }
 
-type siteSourceStreamSaving struct {
-	Count int `json:"count"`
+type siteSourceStreamProgress struct {
+	Stage     string          `json:"stage"`
+	Total     int             `json:"total"`
+	Completed int             `json:"completed"`
+	Current   string          `json:"current,omitempty"`
+	Item      *siteSourceItem `json:"item,omitempty"`
 }
 
 type siteSourceStreamDone struct {
-	Total   int `json:"total"`
-	Valid   int `json:"valid"`
-	Invalid int `json:"invalid"`
-	Items   int `json:"items"`
+	Items int `json:"items"`
+	Total int `json:"total"`
 }
 
 func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) {
@@ -247,6 +258,10 @@ func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "站点数据库未启用")
 		return
 	}
+	if err := s.siteStore.ResetAvailability(r.Context(), category); err != nil {
+		writeError(w, http.StatusInternalServerError, "重置站点状态失败")
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "服务器不支持流式响应")
@@ -258,6 +273,7 @@ func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
+	_ = writeSSEEvent(w, "reset", map[string]string{"category": category})
 	flusher.Flush()
 
 	type crawlResult struct {
@@ -280,6 +296,7 @@ func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) 
 	}()
 
 	lastProgress := sitesource.Progress{}
+	upserted := 0
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	for {
@@ -293,8 +310,28 @@ func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) 
 				}); err != nil {
 					return
 				}
-			} else if err := writeSSEEvent(w, "progress", progress); err != nil {
-				return
+			} else {
+				var item *siteSourceItem
+				if progress.Item != nil && progress.Item.APIBase != "" {
+					record, err := s.siteStore.Upsert(r.Context(), category, *progress.Item)
+					if err != nil {
+						_ = writeSSEEvent(w, "error", map[string]string{"message": "实时保存站点数据失败"})
+						flusher.Flush()
+						return
+					}
+					converted := buildSiteSourceItem(record)
+					item = &converted
+					upserted++
+				}
+				if err := writeSSEEvent(w, "progress", siteSourceStreamProgress{
+					Stage:     progress.Stage,
+					Total:     progress.Total,
+					Completed: progress.Completed,
+					Current:   progress.Current,
+					Item:      item,
+				}); err != nil {
+					return
+				}
 			}
 			flusher.Flush()
 		case crawl := <-resultCh:
@@ -305,20 +342,9 @@ func (s *Server) adminSiteSourcesStream(w http.ResponseWriter, r *http.Request) 
 				flusher.Flush()
 				return
 			}
-			if err := writeSSEEvent(w, "saving", siteSourceStreamSaving{Count: len(crawl.result.Items)}); err != nil {
-				return
-			}
-			flusher.Flush()
-			if err := s.siteStore.Sync(r.Context(), category, crawl.result.Items); err != nil {
-				_ = writeSSEEvent(w, "error", map[string]string{"message": "保存站点数据失败"})
-				flusher.Flush()
-				return
-			}
 			if err := writeSSEEvent(w, "done", siteSourceStreamDone{
-				Total:   lastProgress.Total,
-				Valid:   lastProgress.Valid,
-				Invalid: lastProgress.Invalid,
-				Items:   len(crawl.result.Items),
+				Total: lastProgress.Total,
+				Items: upserted,
 			}); err != nil {
 				return
 			}
@@ -349,9 +375,19 @@ func (s *Server) adminSiteSourceItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "站点数据库未启用")
 		return
 	}
-	id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/api/admin/site-sources/"), 10, 64)
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/admin/site-sources/"), "/")
+	parts := strings.Split(rest, "/")
+	id, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil || id <= 0 {
 		writeError(w, http.StatusBadRequest, "站点 ID 无效")
+		return
+	}
+	if len(parts) == 2 && parts[1] == "probe" {
+		s.adminSiteSourceProbe(w, r, id)
+		return
+	}
+	if len(parts) != 1 {
+		writeError(w, http.StatusNotFound, "站点操作不存在")
 		return
 	}
 	switch r.Method {
@@ -370,7 +406,6 @@ func (s *Server) adminSiteSourceItem(w http.ResponseWriter, r *http.Request) {
 			RootURL:     strings.TrimSpace(body.RootURL),
 			APIBase:     strings.TrimSpace(body.APIBase),
 			Description: strings.TrimSpace(body.Description),
-			Valid:       body.Valid,
 		}); err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
@@ -385,6 +420,49 @@ func (s *Server) adminSiteSourceItem(w http.ResponseWriter, r *http.Request) {
 	default:
 		methodNotAllowed(w)
 	}
+}
+
+func (s *Server) adminSiteSourceProbe(w http.ResponseWriter, r *http.Request, id int64) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	record, err := s.siteStore.Get(r.Context(), id)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			writeError(w, http.StatusNotFound, "站点不存在")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "读取站点失败")
+		return
+	}
+	source := s.siteSources[record.Category]
+	if source == nil {
+		writeError(w, http.StatusServiceUnavailable, "站点探测服务未启用")
+		return
+	}
+
+	probeCtx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	probeErr := source.Probe(probeCtx, record.APIBase)
+	if r.Context().Err() != nil {
+		return
+	}
+	availability := sitesource.AvailabilityAvailable
+	message := ""
+	if probeErr != nil {
+		availability = sitesource.AvailabilityUnavailable
+		message = probeErr.Error()
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			message = "探测超时（2 分钟）"
+		}
+	}
+	updated, err := s.siteStore.SetAvailability(r.Context(), id, availability, message)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "保存探测结果失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, buildSiteSourceItem(updated))
 }
 
 func validCategory(value string) bool {
