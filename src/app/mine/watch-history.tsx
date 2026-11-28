@@ -1,7 +1,7 @@
 import { ScreenHeader } from '@/components/screen-header';
 import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { useUserData } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { LiveWatchHistoryRecord } from '@/models/user-data';
 import { groupWatchHistoryFolders, type WatchHistoryFolderGroup } from '@/utils/media-groups';
 import { useRouter } from 'expo-router';
@@ -16,8 +16,7 @@ type HistoryRow =
 
 export default function WatchHistoryScreen() {
   const router = useRouter();
-  const themeName = useThemeName();
-  const palette = themeName === 'dark' ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const {
     watchHistory,
     liveWatchHistory,
@@ -136,23 +135,6 @@ export default function WatchHistoryScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  segmentBackground: '#F2F2F0',
-  accent: '#2563EB',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  segmentBackground: '#1D1D1D',
-  accent: '#60A5FA',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

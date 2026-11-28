@@ -1,4 +1,4 @@
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import { X } from 'lucide-react-native';
 import { useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -23,8 +23,7 @@ export function FilterPicker({
   onSelect: (key: string) => void;
   onClose: () => void;
 }) {
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const [query, setQuery] = useState('');
 
   const filtered = options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase()));
@@ -73,23 +72,6 @@ export function FilterPicker({
   );
 }
 
-const lightPalette = {
-  background: '#FFFFFF',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  segmentBackground: '#ECECEA',
-  accent: '#2563EB',
-};
-
-const darkPalette = {
-  background: '#1A1A1A',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  segmentBackground: '#242424',
-  accent: '#60A5FA',
-};
 
 const styles = StyleSheet.create({
   backdrop: {

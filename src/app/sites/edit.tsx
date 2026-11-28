@@ -1,7 +1,7 @@
 import { useAppDialog } from '@/context/app-dialog-context';
 import { useSite } from '@/context/site-context';
 import { SiteFormSkeleton } from '@/components/skeletons/page-skeletons';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette, type ScreenPalette } from '@/hooks/use-theme';
 import { addSite, updateSite } from '@/services/database';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -26,8 +26,7 @@ export default function SiteEditScreen() {
   const db = useSQLiteContext();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { sites, refreshSites, isHydrating } = useSite();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const insets = useSafeAreaInsets();
   const dialog = useAppDialog();
 
@@ -152,7 +151,7 @@ function Field({
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
   keyboardType?: 'default' | 'url';
 }) {
   return (
@@ -175,19 +174,6 @@ function Field({
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#DADAD7',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

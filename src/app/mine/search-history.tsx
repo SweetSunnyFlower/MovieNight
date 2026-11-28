@@ -1,7 +1,7 @@
 import { ScreenHeader } from '@/components/screen-header';
 import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { useUserData } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette, type ScreenPalette } from '@/hooks/use-theme';
 import type { SearchHistoryRecord } from '@/models/user-data';
 import { FlashList } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
@@ -11,8 +11,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 export default function SearchHistoryScreen() {
   const router = useRouter();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const {
     searchHistory,
     deleteSearchHistory,
@@ -70,7 +69,7 @@ export default function SearchHistoryScreen() {
   );
 }
 
-function EmptyState({ text, palette }: { text: string; palette: typeof lightPalette }) {
+function EmptyState({ text, palette }: { text: string; palette: ScreenPalette }) {
   return (
     <View style={styles.emptyContainer}>
       <Text style={[styles.emptyText, { color: palette.secondaryText }]}>{text}</Text>
@@ -78,19 +77,6 @@ function EmptyState({ text, palette }: { text: string; palette: typeof lightPale
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

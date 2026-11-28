@@ -1,4 +1,4 @@
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { Dimensions, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -48,8 +48,7 @@ function defaultButtons(buttons?: AppDialogButton[]) {
 }
 
 export function AppDialogProvider({ children }: { children: React.ReactNode }) {
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const [current, setCurrent] = useState<DialogRequest | null>(null);
   const currentRef = useRef<DialogRequest | null>(null);
   const queueRef = useRef<DialogRequest[]>([]);
@@ -211,21 +210,6 @@ export function useAppDialog() {
   return context;
 }
 
-const lightPalette = {
-  card: '#FFFFFF',
-  text: '#111111',
-  secondaryText: '#737373',
-  border: '#E8E8E6',
-  destructive: '#9A2F2F',
-};
-
-const darkPalette = {
-  card: '#171717',
-  text: '#FAFAFA',
-  secondaryText: '#A3A3A3',
-  border: '#2A2A2A',
-  destructive: '#E06B6B',
-};
 
 const styles = StyleSheet.create({
   modalRoot: {

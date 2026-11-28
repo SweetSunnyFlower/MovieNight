@@ -6,7 +6,7 @@ import { checkAppVersionUpdate, getCurrentAppVersion } from '@/services/app-vers
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dimensions, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { shouldBlockAppUse } from '@/utils/app-update-policy';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 
 const FORCE_UPDATE_DIALOG_HEIGHT = Math.min(520, Dimensions.get('window').height * 0.72);
 
@@ -28,8 +28,7 @@ function getInstallErrorMessage(error: unknown) {
 
 export function AppVersionUpdateChecker() {
   const dialog = useAppDialog();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const checkedRef = useRef(false);
   const mountedRef = useRef(true);
   const installingRef = useRef(false);
@@ -173,25 +172,6 @@ export function AppVersionUpdateChecker() {
   );
 }
 
-const lightPalette = {
-  backdrop: 'rgba(0,0,0,0.58)',
-  card: '#FFFFFF',
-  text: '#111111',
-  secondaryText: '#737373',
-  border: '#E8E8E6',
-  danger: '#B43A3A',
-  inverseText: '#FAFAFA',
-};
-
-const darkPalette = {
-  backdrop: 'rgba(0,0,0,0.72)',
-  card: '#171717',
-  text: '#FAFAFA',
-  secondaryText: '#A3A3A3',
-  border: '#2A2A2A',
-  danger: '#E57373',
-  inverseText: '#111111',
-};
 
 const styles = StyleSheet.create({
   modalRoot: {

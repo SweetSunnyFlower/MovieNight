@@ -1,5 +1,5 @@
 import type { FilterPickerOption } from '@/components/iptv/filter-picker';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette, type ScreenPalette } from '@/hooks/use-theme';
 import { X } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -49,8 +49,7 @@ export function FilterDrawer({
   onApply: (filters: IptvLibraryFilters) => void;
   onClose: () => void;
 }) {
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const translateX = useState(() => new Animated.Value(DRAWER_WIDTH))[0];
   const [rendered, setRendered] = useState(visible);
   const [pending, setPending] = useState<IptvLibraryFilters>({ country, language, category, includeNsfw });
@@ -165,7 +164,7 @@ function FilterColumn({
   options: FilterPickerOption[];
   selectedKey: string;
   onSelect: (key: string) => void;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
 }) {
   const [query, setQuery] = useState('');
   const filtered = options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase()));
@@ -202,23 +201,6 @@ function FilterColumn({
   );
 }
 
-const lightPalette = {
-  background: '#FFFFFF',
-  text: '#111111',
-  inverseText: '#FFFFFF',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  segmentBackground: '#ECECEA',
-};
-
-const darkPalette = {
-  background: '#1A1A1A',
-  text: '#FAFAFA',
-  inverseText: '#111111',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  segmentBackground: '#242424',
-};
 
 const styles = StyleSheet.create({
   root: {

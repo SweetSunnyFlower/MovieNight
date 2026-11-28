@@ -1,6 +1,6 @@
 import { ChevronRight, DownloadCloud, Folder } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { DownloadFolderGroup } from '@/utils/media-groups';
 
 interface DownloadFolderItemProps {
@@ -9,8 +9,7 @@ interface DownloadFolderItemProps {
 }
 
 export function DownloadFolderItem({ group, onPress }: DownloadFolderItemProps) {
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const statusText = [
     group.activeCount ? `下载中 ${group.activeCount}` : '',
     group.completedCount ? `已完成 ${group.completedCount}` : '',
@@ -35,17 +34,6 @@ export function DownloadFolderItem({ group, onPress }: DownloadFolderItemProps) 
   );
 }
 
-const lightPalette = {
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: {

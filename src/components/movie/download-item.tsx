@@ -1,4 +1,4 @@
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { DownloadRecord, DownloadState } from '@/models/download';
 import { AlertCircle, CheckCircle2, DownloadCloud, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -37,8 +37,7 @@ function formatBytes(value: number) {
 }
 
 export function DownloadItem({ record, onPause, onResume, onCancel, onPlay }: DownloadItemProps) {
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const progress = record.totalBytes > 0 ? Math.min(record.bytesWritten / record.totalBytes, 1) : 0;
   const percentStr = `${Math.round(progress * 100)}%`;
   const isHls = record.destPath.toLowerCase().endsWith('.m3u8');
@@ -117,21 +116,6 @@ function ActionButton({
   );
 }
 
-const lightPalette = {
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  track: '#E4E4E1',
-  error: '#9A2F2F',
-};
-
-const darkPalette = {
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  track: '#2A2A2A',
-  error: '#E06B6B',
-};
 
 const styles = StyleSheet.create({
   container: {

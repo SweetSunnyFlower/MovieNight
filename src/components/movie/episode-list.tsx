@@ -1,5 +1,5 @@
 import { TagSelector } from '@/components/movie/tag-selector';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { Episode } from '@/models/vod';
 import { Play } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
@@ -32,8 +32,7 @@ function isSameEpisode(episode: Episode, activeEpisode?: Episode | null) {
 }
 
 export function EpisodeList({ episodes, vodName, activeEpisode, onPlay, onDownload }: EpisodeListProps) {
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const sources = useMemo(() => {
     const seen = new Map<number, string>();
     episodes.forEach((episode) => {
@@ -120,19 +119,6 @@ export function EpisodeList({ episodes, vodName, activeEpisode, onPlay, onDownlo
   );
 }
 
-const lightPalette = {
-  text: '#111111',
-  inverseText: '#FFFFFF',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  text: '#FAFAFA',
-  inverseText: '#111111',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: {

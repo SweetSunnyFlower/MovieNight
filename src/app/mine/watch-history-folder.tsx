@@ -1,7 +1,7 @@
 import { ScreenHeader } from '@/components/screen-header';
 import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { useUserData } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { WatchHistoryRecord } from '@/models/user-data';
 import { watchHistoryFolderKey } from '@/utils/media-groups';
 import { FlashList } from '@shopify/flash-list';
@@ -17,8 +17,7 @@ function firstParam(value?: string | string[]) {
 export default function WatchHistoryFolderScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ key?: string; title?: string }>();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const { watchHistory, deleteWatchHistory, isHydrating } = useUserData();
   const folderKey = firstParam(params.key) ?? '';
   const title = firstParam(params.title) ?? '观看记录';
@@ -84,19 +83,6 @@ export default function WatchHistoryFolderScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

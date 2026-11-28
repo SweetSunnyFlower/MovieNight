@@ -2,7 +2,7 @@ import { DownloadFolderItem } from '@/components/movie/download-folder-item';
 import { ScreenHeader } from '@/components/screen-header';
 import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { useDownloads } from '@/context/download-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import { groupDownloadFolders, type DownloadFolderGroup } from '@/utils/media-groups';
 import { FlashList } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
@@ -11,8 +11,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 export default function MyDownloadsScreen() {
   const router = useRouter();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const { downloads, isHydrating } = useDownloads();
   const folders = useMemo(() => groupDownloadFolders(downloads), [downloads]);
 
@@ -64,15 +63,6 @@ export default function MyDownloadsScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  secondaryText: '#8A8A8A',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  secondaryText: '#8E8E8E',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

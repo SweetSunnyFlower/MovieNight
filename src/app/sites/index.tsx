@@ -3,7 +3,7 @@ import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { useAppDialog } from '@/context/app-dialog-context';
 import { useSite } from '@/context/site-context';
 import { useSpace } from '@/context/space-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { CmsSite } from '@/models/site';
 import { deleteSite as dbDeleteSite } from '@/services/database';
 import { useRouter, type Href } from 'expo-router';
@@ -18,8 +18,7 @@ export default function SitesScreen() {
   const db = useSQLiteContext();
   const { sites, site, setActiveSite, refreshSites, isHydrating } = useSite();
   const { space } = useSpace();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const dialog = useAppDialog();
 
   const handleSelect = useCallback(
@@ -137,19 +136,6 @@ export default function SitesScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

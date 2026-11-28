@@ -2,7 +2,7 @@ import { ScreenHeader } from '@/components/screen-header';
 import { useAppDialog } from '@/context/app-dialog-context';
 import { useSite } from '@/context/site-context';
 import { useSpace } from '@/context/space-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { OnlineSiteSource, SiteSourceCategory } from '@/models/site-source';
 import { addSite } from '@/services/database';
 import { fetchOnlineSiteSources } from '@/services/site-sources';
@@ -36,8 +36,7 @@ export default function ImportSitesScreen() {
   const category: SiteSourceCategory = firstParam(params.category) === 'x' ? 'x' : 'video';
   const categoryLabel = category === 'x' ? 'X 站资源' : '影视资源';
   const categoryBlocked = category === 'x' && space !== 'hidden';
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const [items, setItems] = useState<OnlineSiteSource[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -237,27 +236,6 @@ export default function ImportSitesScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F2F2F0',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  danger: '#D64545',
-  success: '#3E7B4B',
-  accent: '#6B5B45',
-  inverseText: '#FAFAFA',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  danger: '#E57373',
-  success: '#81C784',
-  accent: '#C8B38E',
-  inverseText: '#111111',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

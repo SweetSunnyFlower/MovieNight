@@ -1,6 +1,6 @@
 import { ScreenHeader } from '@/components/screen-header';
 import { useUserData } from '@/context/user-data-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -14,8 +14,7 @@ function formatTimestamp(timestamp: number) {
 }
 
 export default function PlaybackStatsScreen() {
-  const themeName = useThemeName();
-  const palette = themeName === 'dark' ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const { watchHistory, liveWatchHistory } = useUserData();
 
   const topLiveChannels = useMemo(() => {
@@ -86,19 +85,6 @@ export default function PlaybackStatsScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

@@ -1,4 +1,4 @@
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import { Modal, StyleSheet, Text, View, type DimensionValue } from 'react-native';
 
 type UpdateDownloadProgressModalProps = {
@@ -12,8 +12,7 @@ function formatProgress(progress: number | null) {
 }
 
 export function UpdateDownloadProgressModal({ visible, progress }: UpdateDownloadProgressModalProps) {
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const progressWidth = `${Math.max(0, Math.min(1, progress ?? 0)) * 100}%` as DimensionValue;
 
   return (
@@ -32,21 +31,6 @@ export function UpdateDownloadProgressModal({ visible, progress }: UpdateDownloa
   );
 }
 
-const lightPalette = {
-  card: '#FFFFFF',
-  text: '#111111',
-  secondaryText: '#737373',
-  border: '#E8E8E6',
-  track: '#ECECEA',
-};
-
-const darkPalette = {
-  card: '#171717',
-  text: '#FAFAFA',
-  secondaryText: '#A3A3A3',
-  border: '#2A2A2A',
-  track: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   modalRoot: {

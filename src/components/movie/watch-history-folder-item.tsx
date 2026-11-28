@@ -1,6 +1,6 @@
 import { ChevronRight, Clock, FolderClock } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { WatchHistoryFolderGroup } from '@/utils/media-groups';
 
 interface WatchHistoryFolderItemProps {
@@ -9,8 +9,7 @@ interface WatchHistoryFolderItemProps {
 }
 
 export function WatchHistoryFolderItem({ group, onPress }: WatchHistoryFolderItemProps) {
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
 
   return (
     <Pressable
@@ -32,17 +31,6 @@ export function WatchHistoryFolderItem({ group, onPress }: WatchHistoryFolderIte
   );
 }
 
-const lightPalette = {
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-};
-
-const darkPalette = {
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-};
 
 const styles = StyleSheet.create({
   container: {

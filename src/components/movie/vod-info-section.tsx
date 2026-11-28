@@ -1,4 +1,4 @@
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette, type ScreenPalette } from '@/hooks/use-theme';
 import type { VodDetail } from '@/models/vod';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
@@ -25,8 +25,7 @@ export function VodInfoSection({
   contentNumberOfLines = 4,
   right,
 }: VodInfoSectionProps) {
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [descriptionOverflow, setDescriptionOverflow] = useState(false);
   const title = detail?.vod_name || fallbackTitle || '正在播放';
@@ -79,7 +78,7 @@ export function VodInfoSection({
   );
 }
 
-function InfoRow({ label, value, palette, numberOfLines }: { label: string; value: string; palette: typeof lightPalette; numberOfLines?: number }) {
+function InfoRow({ label, value, palette, numberOfLines }: { label: string; value: string; palette: ScreenPalette; numberOfLines?: number }) {
   return (
     <View style={styles.infoRow}>
       <Text style={[styles.infoLabel, { color: palette.secondaryText }]}>{label}</Text>
@@ -88,15 +87,6 @@ function InfoRow({ label, value, palette, numberOfLines }: { label: string; valu
   );
 }
 
-const lightPalette = {
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-};
-
-const darkPalette = {
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-};
 
 const styles = StyleSheet.create({
   container: {

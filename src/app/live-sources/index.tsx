@@ -2,7 +2,7 @@ import { ScreenHeader } from '@/components/screen-header';
 import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { useAppDialog } from '@/context/app-dialog-context';
 import { useIptv } from '@/context/iptv-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette } from '@/hooks/use-theme';
 import type { IptvSource } from '@/models/iptv';
 import { deleteIptvSource as dbDeleteIptvSource } from '@/services/database';
 import { fetchTextWithTimeout } from '@/services/http';
@@ -19,8 +19,7 @@ export default function LiveSourcesScreen() {
   const router = useRouter();
   const db = useSQLiteContext();
   const { sources, refreshSources, isHydrating } = useIptv();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const dialog = useAppDialog();
   const [availability, setAvailability] = useState<Record<number, { status: 'checking' | 'available' | 'unavailable'; count?: number }>>({});
 
@@ -167,23 +166,6 @@ export default function LiveSourcesScreen() {
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  success: '#2E7D32',
-  danger: '#C62828',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  success: '#81C784',
-  danger: '#E57373',
-};
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

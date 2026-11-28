@@ -47,13 +47,13 @@ function settingToNumber(value: string | null, fallback: number, min: number, ma
   return Math.min(max, Math.max(min, Math.floor(parsed)));
 }
 
-const THEME_OPTIONS: Array<{ label: string; value: AppThemePreference }> = [
+const THEME_OPTIONS: { label: string; value: AppThemePreference }[] = [
   { label: '跟随系统', value: APP_THEME_SYSTEM },
   { label: '浅色', value: APP_THEME_LIGHT },
   { label: '深色', value: APP_THEME_DARK },
 ];
 
-const SKIN_OPTIONS: Array<{ label: string; value: AppSkinPreference }> = (
+const SKIN_OPTIONS: { label: string; value: AppSkinPreference }[] = (
   [
     APP_SKIN_DEFAULT,
     APP_SKIN_BLACK_GOLD,
