@@ -1,6 +1,10 @@
 # Movie Night Version Admin
 
-Go 服务提供 App 版本接口、GitHub Release APK 异步缓存和 React 管理后台。
+Go 服务提供 App 版本接口、GitHub Release APK 异步缓存和管理后台上传缓存，
+以及 React 管理后台。
+
+管理后台的 APK 缓存支持从 GitHub 下载，也支持直接上传不超过 200 MB 的 `.apk`。
+上传文件会校验 APK 基本结构，并原子覆盖当前最新 Release 对应的缓存文件。
 
 额外接口 `GET /api/site-sources?refresh=1` 会从站长资源站 Pro 抓取影视与 X 站资源，
 验证 CMS JSON 接口并写入 `data/site-sources.db`。普通读取始终来自 SQLite，

@@ -68,6 +68,26 @@ export const adminApi = {
     request<SiteSourceItem>(`/api/admin/site-sources/${id}/probe`, { method: "POST" }),
   retryCache: () =>
     request<CacheState>("/api/admin/cache/retry", { method: "POST" }),
+  uploadCache: async (file: File) => {
+    const form = new FormData()
+    form.append("file", file)
+    const response = await fetch("/api/admin/cache/upload", {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    })
+    if (!response.ok) {
+      let message = `上传失败：HTTP ${response.status}`
+      try {
+        const body = (await response.json()) as { error?: string }
+        if (body.error) message = body.error
+      } catch {
+        // Keep the HTTP fallback.
+      }
+      throw new ApiError(response.status, message)
+    }
+    return (await response.json()) as CacheState
+  },
   setForceUpdate: (enabled: boolean) =>
     request<{ forceUpdate: boolean }>("/api/admin/force-update", {
       method: "PUT",

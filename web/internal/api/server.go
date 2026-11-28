@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/admin/session", s.requireAdmin(http.HandlerFunc(s.adminSession)))
 	mux.Handle("/api/admin/release", s.requireAdmin(http.HandlerFunc(s.adminRelease)))
 	mux.Handle("/api/admin/cache/retry", s.requireAdmin(http.HandlerFunc(s.adminCacheRetry)))
+	mux.Handle("/api/admin/cache/upload", s.requireAdmin(http.HandlerFunc(s.adminCacheUpload)))
 	mux.Handle("/api/admin/force-update", s.requireAdmin(http.HandlerFunc(s.adminForceUpdate)))
 	mux.HandleFunc("/downloads/", s.downloadAPK)
 	mux.HandleFunc("/", s.spa)
@@ -608,6 +610,52 @@ func (s *Server) adminCacheRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, s.cache.Ensure(release.Version, release.Asset, true))
+}
+
+func (s *Server) adminCacheUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	release, err := s.releases.Latest(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "无法获取 GitHub Release")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, cache.MaxUploadBytes+(1<<20))
+	reader, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "上传请求格式无效")
+		return
+	}
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "读取上传文件失败")
+			return
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+		if !strings.EqualFold(filepath.Ext(part.FileName()), ".apk") {
+			_ = part.Close()
+			writeError(w, http.StatusBadRequest, "只允许上传 APK 文件")
+			return
+		}
+		state, err := s.cache.StoreUploaded(r.Context(), release.Version, release.Asset, part)
+		_ = part.Close()
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, state)
+		return
+	}
+	writeError(w, http.StatusBadRequest, "没有找到上传的 APK 文件")
 }
 
 func (s *Server) adminForceUpdate(w http.ResponseWriter, r *http.Request) {

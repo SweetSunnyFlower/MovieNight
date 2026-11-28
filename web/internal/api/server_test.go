@@ -1,11 +1,14 @@
 package api
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -20,6 +23,23 @@ import (
 	"movie-night/web/internal/sitesource"
 	"movie-night/web/internal/state"
 )
+
+func testUploadedAPK(t *testing.T) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for _, name := range []string{"AndroidManifest.xml", "classes.dex"} {
+		file, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = file.Write([]byte("test"))
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
 
 func TestPublicVersionAndAdminFlow(t *testing.T) {
 	var githubServer *httptest.Server
@@ -116,8 +136,28 @@ func TestPublicVersionAndAdminFlow(t *testing.T) {
 		t.Fatalf("cached update URL = %q", version.UpdateURL)
 	}
 
+	uploadedAPK := testUploadedAPK(t)
+	response = performMultipart(
+		handler,
+		"/api/admin/cache/upload",
+		"file",
+		"custom-upload.apk",
+		uploadedAPK,
+		cookies[0],
+	)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("upload cache status = %d body=%s", response.Code, response.Body.String())
+	}
+	var uploaded cache.State
+	if err := json.Unmarshal(response.Body.Bytes(), &uploaded); err != nil {
+		t.Fatal(err)
+	}
+	if uploaded.Status != cache.StatusCached || uploaded.AssetName != "app.apk" {
+		t.Fatalf("uploaded cache state = %+v", uploaded)
+	}
+
 	response = perform(handler, http.MethodGet, "/downloads/1.2.3/app.apk", "", nil)
-	if response.Code != http.StatusOK || response.Body.String() != "apk" {
+	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), uploadedAPK) {
 		t.Fatalf("download route failed: %d %q", response.Code, response.Body.String())
 	}
 
@@ -241,6 +281,33 @@ func TestAdminSiteSourcesStreamReportsProgressAndPersistsRows(t *testing.T) {
 	if probed.Availability != string(sitesource.AvailabilityAvailable) || apiProbeCalls != 1 {
 		t.Fatalf("probe response = %+v, calls=%d", probed, apiProbeCalls)
 	}
+}
+
+func performMultipart(
+	handler http.Handler,
+	pathName string,
+	fieldName string,
+	fileName string,
+	content []byte,
+	cookie *http.Cookie,
+) *httptest.ResponseRecorder {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile(fieldName, fileName)
+	if err != nil {
+		panic(err)
+	}
+	_, _ = part.Write(content)
+	_ = writer.Close()
+
+	request := httptest.NewRequest(http.MethodPost, pathName, &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	if cookie != nil {
+		request.AddCookie(cookie)
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	return recorder
 }
 
 func perform(handler http.Handler, method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {

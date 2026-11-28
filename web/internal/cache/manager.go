@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -27,6 +28,8 @@ const (
 	StatusCached      Status = "cached"
 	StatusFailed      Status = "failed"
 )
+
+const MaxUploadBytes int64 = 200 << 20
 
 type State struct {
 	Version    string     `json:"version"`
@@ -127,6 +130,143 @@ func (m *Manager) Ensure(version string, asset github.Asset, force bool) State {
 
 	go m.download(context.Background(), key, version, asset)
 	return newJob.state
+}
+
+func (m *Manager) StoreUploaded(
+	ctx context.Context,
+	version string,
+	asset github.Asset,
+	reader io.Reader,
+) (State, error) {
+	if !safeSegment(version) || !safeSegment(asset.Name) {
+		return State{}, fmt.Errorf("更新包文件名无效")
+	}
+	key := jobKey(version, asset.Name)
+	m.mu.Lock()
+	if current, exists := m.jobs[key]; exists && current.state.Status == StatusDownloading {
+		m.mu.Unlock()
+		return State{}, fmt.Errorf("当前版本正在缓存，请稍后再上传")
+	}
+	m.jobs[key] = &job{state: State{
+		Version:   version,
+		AssetName: asset.Name,
+		Status:    StatusDownloading,
+	}}
+	m.mu.Unlock()
+
+	dir := filepath.Join(m.dir, "versions", version)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+	finalPath := filepath.Join(dir, asset.Name)
+	uploadPath := finalPath + ".upload.part"
+	file, err := os.Create(uploadPath)
+	if err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(uploadPath)
+	}()
+
+	written, err := io.Copy(file, io.LimitReader(reader, MaxUploadBytes+1))
+	if err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+	if written > MaxUploadBytes {
+		err := fmt.Errorf("APK 超过 200 MB 限制")
+		m.fail(key, err)
+		return State{}, err
+	}
+	if written == 0 {
+		err := fmt.Errorf("上传的 APK 为空")
+		m.fail(key, err)
+		return State{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+	if err := file.Sync(); err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+	if err := file.Close(); err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+	if err := validateAPKArchive(uploadPath); err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+	if err := os.Rename(uploadPath, finalPath); err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+
+	now := time.Now().UTC()
+	meta := CachedVersion{
+		Version:   version,
+		AssetName: asset.Name,
+		Size:      written,
+		CachedAt:  now,
+		LocalURL:  m.localURL(version, asset.Name),
+	}
+	raw, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+	metaPath := finalPath + ".meta.json"
+	tempMetaPath := metaPath + ".tmp"
+	if err := os.WriteFile(tempMetaPath, raw, 0o600); err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+	if err := os.Rename(tempMetaPath, metaPath); err != nil {
+		m.fail(key, err)
+		return State{}, err
+	}
+
+	state := State{
+		Version:    version,
+		AssetName:  asset.Name,
+		Status:     StatusCached,
+		Bytes:      written,
+		TotalBytes: written,
+		LocalURL:   meta.LocalURL,
+		CachedAt:   &now,
+	}
+	m.mu.Lock()
+	m.jobs[key] = &job{state: state}
+	m.mu.Unlock()
+	m.prune()
+	return state, nil
+}
+
+func validateAPKArchive(path string) error {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return fmt.Errorf("文件不是有效的 APK")
+	}
+	defer archive.Close()
+	hasManifest := false
+	hasDex := false
+	for _, file := range archive.File {
+		switch file.Name {
+		case "AndroidManifest.xml":
+			hasManifest = true
+		case "classes.dex", "classes2.dex", "classes3.dex":
+			hasDex = true
+		}
+	}
+	if !hasManifest || !hasDex {
+		return fmt.Errorf("APK 缺少 AndroidManifest.xml 或 DEX 文件")
+	}
+	return nil
 }
 
 func (m *Manager) LocalPath(version, assetName string) (string, bool) {
@@ -288,7 +428,7 @@ func (m *Manager) localState(version string, asset github.Asset) (bool, State) {
 		return false, State{}
 	}
 	info, err := os.Stat(path)
-	if err != nil || (asset.Size > 0 && info.Size() != asset.Size) {
+	if err != nil {
 		return false, State{}
 	}
 	meta := CachedVersion{Version: version, AssetName: asset.Name, Size: info.Size(), CachedAt: info.ModTime()}
@@ -313,7 +453,7 @@ func (m *Manager) localStateLocked(version string, asset github.Asset) (State, b
 		return State{}, false
 	}
 	info, err := os.Stat(path)
-	if err != nil || (asset.Size > 0 && info.Size() != asset.Size) {
+	if err != nil {
 		return State{}, false
 	}
 	return State{

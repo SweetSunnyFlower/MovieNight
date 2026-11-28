@@ -39,6 +39,7 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [retrying, setRetrying] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [forcePending, setForcePending] = useState(false)
   const [error, setError] = useState("")
   const [lastLoadedAt, setLastLoadedAt] = useState<Date | null>(null)
@@ -91,6 +92,19 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
       handleError(err)
     } finally {
       setRetrying(false)
+    }
+  }
+
+  async function uploadCache(file: File) {
+    setUploading(true)
+    try {
+      await adminApi.uploadCache(file)
+      toast.success("APK 已上传并切换为本地缓存")
+      await loadRelease(true)
+    } catch (err) {
+      handleError(err)
+    } finally {
+      setUploading(false)
     }
   }
 
@@ -192,7 +206,13 @@ export function Dashboard({ username, onSessionExpired }: DashboardProps) {
                 <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,0.75fr)]">
                   <ReleaseCard release={release} />
                   <div className="flex flex-col gap-6">
-                    <CacheCard release={release} retrying={retrying} onRetry={retryCache} />
+                    <CacheCard
+                      release={release}
+                      retrying={retrying}
+                      uploading={uploading}
+                      onRetry={retryCache}
+                      onUpload={(file) => void uploadCache(file)}
+                    />
                     <ForceUpdateCard
                       version={release.version}
                       enabled={release.forceUpdate}

@@ -1,6 +1,9 @@
 package cache
 
 import (
+	"archive/zip"
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -11,6 +14,23 @@ import (
 
 	"movie-night/web/internal/github"
 )
+
+func testAPK(t *testing.T) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for _, name := range []string{"AndroidManifest.xml", "classes.dex"} {
+		file, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = file.Write([]byte("test"))
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
 
 func TestManagerCachesAPKAndReturnsLocalURL(t *testing.T) {
 	content := []byte("apk-content")
@@ -54,5 +74,51 @@ func TestManagerCachesAPKAndReturnsLocalURL(t *testing.T) {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() != int64(len(content)) {
 		t.Fatalf("cached file invalid: info=%v err=%v", info, err)
+	}
+}
+
+func TestManagerStoresUploadedAPKImmediately(t *testing.T) {
+	content := testAPK(t)
+	manager := NewManager(t.TempDir(), "https://movie.example.com", 3, time.Minute, nil)
+	asset := github.Asset{Name: "Movie-Night-v1.2.3.apk", Size: 999}
+
+	state, err := manager.StoreUploaded(context.Background(), "1.2.3", asset, bytes.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != StatusCached || state.Bytes != int64(len(content)) {
+		t.Fatalf("uploaded state = %+v", state)
+	}
+	if status := manager.Status("1.2.3", asset); status.Status != StatusCached {
+		t.Fatalf("status after upload = %+v", status)
+	}
+	path, ok := manager.LocalPath("1.2.3", asset.Name)
+	if !ok {
+		t.Fatal("uploaded APK missing")
+	}
+	stored, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(stored, content) {
+		t.Fatalf("stored APK mismatch: err=%v", err)
+	}
+}
+
+func TestManagerRejectsInvalidUploadWithoutReplacingCache(t *testing.T) {
+	content := testAPK(t)
+	manager := NewManager(t.TempDir(), "https://movie.example.com", 3, time.Minute, nil)
+	asset := github.Asset{Name: "Movie-Night-v1.2.3.apk", Size: int64(len(content))}
+
+	if _, err := manager.StoreUploaded(context.Background(), "1.2.3", asset, bytes.NewReader(content)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.StoreUploaded(context.Background(), "1.2.3", asset, bytes.NewReader([]byte("not an apk"))); err == nil {
+		t.Fatal("invalid APK upload unexpectedly succeeded")
+	}
+	path, ok := manager.LocalPath("1.2.3", asset.Name)
+	if !ok {
+		t.Fatal("original cache was removed")
+	}
+	stored, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(stored, content) {
+		t.Fatalf("original cache changed: err=%v", err)
 	}
 }
