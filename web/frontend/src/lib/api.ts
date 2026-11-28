@@ -16,6 +16,27 @@ export class ApiError extends Error {
   }
 }
 
+async function parseResponse<T>(response: Response, failurePrefix: string): Promise<T> {
+  if (!response.ok) {
+    let message = `${failurePrefix}：HTTP ${response.status}`
+    try {
+      const body = (await response.json()) as { error?: string }
+      if (body.error) message = body.error
+    } catch {
+      // Keep the HTTP fallback.
+    }
+    throw new ApiError(response.status, message)
+  }
+  if (response.status === 204) return undefined as T
+  const text = await response.text()
+  if (!text) return undefined as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new ApiError(response.status, "服务器返回了无效的响应")
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -25,17 +46,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   })
-  if (!response.ok) {
-    let message = `请求失败：HTTP ${response.status}`
-    try {
-      const body = (await response.json()) as { error?: string }
-      if (body.error) message = body.error
-    } catch {
-      // Keep the HTTP fallback.
-    }
-    throw new ApiError(response.status, message)
-  }
-  return (await response.json()) as T
+  return parseResponse<T>(response, "请求失败")
 }
 
 export const adminApi = {
@@ -82,17 +93,7 @@ export const adminApi = {
       credentials: "include",
       body: form,
     })
-    if (!response.ok) {
-      let message = `上传失败：HTTP ${response.status}`
-      try {
-        const body = (await response.json()) as { error?: string }
-        if (body.error) message = body.error
-      } catch {
-        // Keep the HTTP fallback.
-      }
-      throw new ApiError(response.status, message)
-    }
-    return (await response.json()) as CacheState
+    return parseResponse<CacheState>(response, "上传失败")
   },
   setForceUpdate: (enabled: boolean) =>
     request<{ forceUpdate: boolean }>("/api/admin/force-update", {

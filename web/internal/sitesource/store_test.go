@@ -2,6 +2,7 @@ package sitesource
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -99,5 +100,30 @@ func TestStoreSetTopChangesListOrder(t *testing.T) {
 	}
 	if got := []string{items[0].Name, items[1].Name, items[2].Name}; got[0] != "Third" || got[1] != "First" || got[2] != "Second" {
 		t.Fatalf("order after top = %v", got)
+	}
+}
+
+func TestStoreUpdateSentinelErrors(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "sources.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	a, err := store.Create(ctx, Record{Category: CategoryVideo, Name: "A", APIBase: "https://a.example/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create(ctx, Record{Category: CategoryVideo, Name: "B", APIBase: "https://b.example/"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(ctx, a.ID, Record{Name: "A", APIBase: "https://b.example/"}); !errors.Is(err, ErrDuplicateAPIBase) {
+		t.Fatalf("duplicate update err = %v", err)
+	}
+	if err := store.Update(ctx, 9999, Record{Name: "X", APIBase: "https://x.example/"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing update err = %v", err)
+	}
+	if err := store.Delete(ctx, 9999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing delete err = %v", err)
 	}
 }

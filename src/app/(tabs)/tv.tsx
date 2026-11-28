@@ -102,6 +102,7 @@ export default function TvScreen() {
   const librarySyncingRef = useRef(false);
   const libraryInitRef = useRef(false);
   const libraryRequestIdRef = useRef(0);
+  const sourceRequestIdsRef = useRef<Map<number, number>>(new Map());
   const [libraryPage, setLibraryPage] = useState(0);
   const [libraryHasMore, setLibraryHasMore] = useState(false);
   const [libraryLoadingMore, setLibraryLoadingMore] = useState(false);
@@ -183,7 +184,19 @@ export default function TvScreen() {
     }
   }, [db, filterCountry]);
 
+  const nextSourceRequestId = useCallback((sourceId: number) => {
+    const id = (sourceRequestIdsRef.current.get(sourceId) ?? 0) + 1;
+    sourceRequestIdsRef.current.set(sourceId, id);
+    return id;
+  }, []);
+
+  const isSourceRequestCurrent = useCallback(
+    (sourceId: number, requestId: number) => sourceRequestIdsRef.current.get(sourceId) === requestId,
+    []
+  );
+
   const refreshSource = useCallback(async (source: IptvSource) => {
+    const requestId = nextSourceRequestId(source.id);
     setSourceStates((prev) => ({
       ...prev,
       [source.id]: { status: 'loading', channels: [] },
@@ -192,11 +205,13 @@ export default function TvScreen() {
       const channels = await fetchIptvChannels(source.url);
       await cacheIptvChannels(db, source.id, channels);
       void loadSourceStats();
+      if (!isSourceRequestCurrent(source.id, requestId)) return;
       setSourceStates((prev) => ({
         ...prev,
         [source.id]: { status: 'loaded', channels },
       }));
     } catch (error) {
+      if (!isSourceRequestCurrent(source.id, requestId)) return;
       setSourceStates((prev) => ({
         ...prev,
         [source.id]: {
@@ -206,14 +221,16 @@ export default function TvScreen() {
         },
       }));
     }
-  }, [db, loadSourceStats]);
+  }, [db, isSourceRequestCurrent, loadSourceStats, nextSourceRequestId]);
 
   const loadSource = useCallback(async (source: IptvSource) => {
     const existing = sourceStates[source.id];
     if (existing?.status === 'loaded' || existing?.status === 'loading') return;
 
+    const requestId = nextSourceRequestId(source.id);
     try {
       const cached = await getCachedIptvChannels(db, source.id);
+      if (!isSourceRequestCurrent(source.id, requestId)) return;
       if (cached && cached.length > 0) {
         void loadSourceStats();
         setSourceStates((prev) => ({
@@ -225,6 +242,7 @@ export default function TvScreen() {
             const fresh = await fetchIptvChannels(source.url);
             await cacheIptvChannels(db, source.id, fresh);
             void loadSourceStats();
+            if (!isSourceRequestCurrent(source.id, requestId)) return;
             setSourceStates((prev) => ({
               ...prev,
               [source.id]: { status: 'loaded', channels: fresh },
@@ -239,8 +257,9 @@ export default function TvScreen() {
       console.warn('[TV] Failed to read cached channels:', error);
     }
 
+    if (!isSourceRequestCurrent(source.id, requestId)) return;
     await refreshSource(source);
-  }, [db, loadSourceStats, refreshSource, sourceStates]);
+  }, [db, isSourceRequestCurrent, loadSourceStats, nextSourceRequestId, refreshSource, sourceStates]);
 
   const selectSource = useCallback((source: IptvSource) => {
     setSelectedSourceId(source.id);

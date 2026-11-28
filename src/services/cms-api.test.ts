@@ -23,6 +23,18 @@ describe('parseEpisodes', () => {
     ]);
   });
 
+  it('keeps source names aligned when a middle play group is empty', () => {
+    const result = parseEpisodes(
+      '第1集$https://a.example/1.m3u8$$$$$$第1集$https://c.example/1.m3u8',
+      '线A$$$线B$$$线C'
+    );
+
+    expect(result).toEqual([
+      expect.objectContaining({ source: '线A', sourceIndex: 0 }),
+      expect.objectContaining({ source: '线C', sourceIndex: 1 }),
+    ]);
+  });
+
   it('surfaces HTTP errors instead of returning an empty result list', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('down', { status: 503 })));
 

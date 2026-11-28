@@ -141,3 +141,42 @@ func TestLocalPathRejectsNonAPK(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureRejectsUnsafeSegments(t *testing.T) {
+	manager := NewManager(t.TempDir(), "https://x", 1, time.Second, nil)
+	for _, tc := range []struct{ version, name string }{
+		{"../evil", "app.apk"},
+		{"1.0.0", "../app.apk"},
+		{"", "app.apk"},
+		{"1.0.0", ".."},
+	} {
+		if _, err := manager.Ensure(tc.version, github.Asset{Name: tc.name}, false); err == nil {
+			t.Fatalf("Ensure(%q, %q) accepted unsafe input", tc.version, tc.name)
+		}
+	}
+}
+
+func TestPruneSkipsActiveAndCurrentVersions(t *testing.T) {
+	dir := t.TempDir()
+	manager := NewManager(dir, "https://x", 1, time.Second, nil)
+	root := filepath.Join(dir, "versions")
+	base := time.Now().Add(-time.Hour)
+	for i, v := range []string{"1.0.0", "1.1.0", "1.2.0", "1.3.0"} {
+		path := filepath.Join(root, v)
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mod := base.Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager.jobs[jobKey("1.0.0", "app.apk")] = &job{state: State{Version: "1.0.0", AssetName: "app.apk", Status: StatusDownloading}}
+	manager.prune("1.1.0")
+	for v, want := range map[string]bool{"1.0.0": true, "1.1.0": true, "1.2.0": false, "1.3.0": true} {
+		_, err := os.Stat(filepath.Join(root, v))
+		if got := err == nil; got != want {
+			t.Fatalf("version %s exists=%v want %v", v, got, want)
+		}
+	}
+}

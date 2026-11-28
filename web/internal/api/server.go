@@ -420,13 +420,13 @@ func (s *Server) adminSiteSourceItem(w http.ResponseWriter, r *http.Request) {
 			APIBase:     strings.TrimSpace(body.APIBase),
 			Description: strings.TrimSpace(body.Description),
 		}); err != nil {
-			writeError(w, http.StatusNotFound, err.Error())
+			writeSiteStoreError(w, "update site source", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	case http.MethodDelete:
 		if err := s.siteStore.Delete(r.Context(), id); err != nil {
-			writeError(w, http.StatusNotFound, err.Error())
+			writeSiteStoreError(w, "delete site source", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -532,7 +532,9 @@ func (s *Server) publicVersion(w http.ResponseWriter, r *http.Request) {
 	if cacheState.Status == cache.StatusCached {
 		updateURL = cacheState.LocalURL
 	} else {
-		s.cache.Ensure(release.Version, release.Asset, false)
+		if _, err := s.cache.Ensure(release.Version, release.Asset, false); err != nil {
+			log.Printf("ensure cache: %v", err)
+		}
 	}
 	writeJSON(w, http.StatusOK, appVersionResponse{
 		LatestVersion: release.Version,
@@ -661,7 +663,13 @@ func (s *Server) adminCacheRetry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "无法获取 GitHub Release")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, s.cache.Ensure(release.Version, release.Asset, true))
+	state, err := s.cache.Ensure(release.Version, release.Asset, true)
+	if err != nil {
+		log.Printf("ensure cache: %v", err)
+		writeError(w, http.StatusBadGateway, "GitHub Release 版本或文件名无效")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, state)
 }
 
 func (s *Server) adminCacheUpload(w http.ResponseWriter, r *http.Request) {
@@ -705,7 +713,13 @@ func (s *Server) adminCacheUpload(w http.ResponseWriter, r *http.Request) {
 		state, err := s.cache.StoreUploaded(r.Context(), release.Version, release.Asset, part)
 		_ = part.Close()
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			var userErr *cache.UserError
+			if errors.As(err, &userErr) {
+				writeError(w, http.StatusBadRequest, userErr.Error())
+				return
+			}
+			log.Printf("store uploaded apk: %v", err)
+			writeError(w, http.StatusInternalServerError, "保存上传文件失败")
 			return
 		}
 		writeJSON(w, http.StatusCreated, state)
@@ -843,6 +857,18 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeSiteStoreError(w http.ResponseWriter, op string, err error) {
+	switch {
+	case errors.Is(err, sitesource.ErrNotFound):
+		writeError(w, http.StatusNotFound, "站点不存在")
+	case errors.Is(err, sitesource.ErrDuplicateAPIBase):
+		writeError(w, http.StatusConflict, "该分类下 API 地址已存在")
+	default:
+		log.Printf("%s: %v", op, err)
+		writeError(w, http.StatusInternalServerError, "保存站点失败")
+	}
 }
 
 func methodNotAllowed(w http.ResponseWriter) {

@@ -102,21 +102,31 @@ func (m *Manager) Status(version string, asset github.Asset) State {
 	}
 }
 
-func (m *Manager) Ensure(version string, asset github.Asset, force bool) State {
+// UserError is a validation failure whose message is safe to show to admins.
+type UserError struct{ msg string }
+
+func (e *UserError) Error() string { return e.msg }
+
+func userErr(msg string) error { return &UserError{msg: msg} }
+
+func (m *Manager) Ensure(version string, asset github.Asset, force bool) (State, error) {
+	if !safeSegment(version) || !safeSegment(asset.Name) {
+		return State{}, fmt.Errorf("invalid release version %q or asset name %q", version, asset.Name)
+	}
 	key := jobKey(version, asset.Name)
 	m.mu.Lock()
 	if job, exists := m.jobs[key]; exists {
 		if !force || job.state.Status != StatusFailed {
 			state := job.state
 			m.mu.Unlock()
-			return state
+			return state, nil
 		}
 		delete(m.jobs, key)
 	}
 	if !force {
 		if state, ok := m.localStateLocked(version, asset); ok {
 			m.mu.Unlock()
-			return state
+			return state, nil
 		}
 	}
 	newJob := &job{state: State{
@@ -129,7 +139,7 @@ func (m *Manager) Ensure(version string, asset github.Asset, force bool) State {
 	m.mu.Unlock()
 
 	go m.download(context.Background(), key, version, asset)
-	return newJob.state
+	return newJob.state, nil
 }
 
 func (m *Manager) StoreUploaded(
@@ -139,13 +149,13 @@ func (m *Manager) StoreUploaded(
 	reader io.Reader,
 ) (State, error) {
 	if !safeSegment(version) || !safeSegment(asset.Name) {
-		return State{}, fmt.Errorf("更新包文件名无效")
+		return State{}, userErr("更新包文件名无效")
 	}
 	key := jobKey(version, asset.Name)
 	m.mu.Lock()
 	if current, exists := m.jobs[key]; exists && current.state.Status == StatusDownloading {
 		m.mu.Unlock()
-		return State{}, fmt.Errorf("当前版本正在缓存，请稍后再上传")
+		return State{}, userErr("当前版本正在缓存，请稍后再上传")
 	}
 	m.jobs[key] = &job{state: State{
 		Version:   version,
@@ -177,12 +187,12 @@ func (m *Manager) StoreUploaded(
 		return State{}, err
 	}
 	if written > MaxUploadBytes {
-		err := fmt.Errorf("APK 超过 200 MB 限制")
+		err := userErr("APK 超过 200 MB 限制")
 		m.fail(key, err)
 		return State{}, err
 	}
 	if written == 0 {
-		err := fmt.Errorf("上传的 APK 为空")
+		err := userErr("上传的 APK 为空")
 		m.fail(key, err)
 		return State{}, err
 	}
@@ -215,18 +225,7 @@ func (m *Manager) StoreUploaded(
 		CachedAt:  now,
 		LocalURL:  m.localURL(version, asset.Name),
 	}
-	raw, err := json.MarshalIndent(meta, "", "  ")
-	if err != nil {
-		m.fail(key, err)
-		return State{}, err
-	}
-	metaPath := finalPath + ".meta.json"
-	tempMetaPath := metaPath + ".tmp"
-	if err := os.WriteFile(tempMetaPath, raw, 0o600); err != nil {
-		m.fail(key, err)
-		return State{}, err
-	}
-	if err := os.Rename(tempMetaPath, metaPath); err != nil {
+	if err := writeMetaAtomic(finalPath+".meta.json", meta); err != nil {
 		m.fail(key, err)
 		return State{}, err
 	}
@@ -243,14 +242,31 @@ func (m *Manager) StoreUploaded(
 	m.mu.Lock()
 	m.jobs[key] = &job{state: state}
 	m.mu.Unlock()
-	m.prune()
+	m.prune(version)
 	return state, nil
+}
+
+func writeMetaAtomic(metaPath string, meta CachedVersion) error {
+	raw, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	tempMetaPath := metaPath + ".tmp"
+	if err := os.WriteFile(tempMetaPath, raw, 0o600); err != nil {
+		_ = os.Remove(tempMetaPath)
+		return err
+	}
+	if err := os.Rename(tempMetaPath, metaPath); err != nil {
+		_ = os.Remove(tempMetaPath)
+		return err
+	}
+	return nil
 }
 
 func validateAPKArchive(path string) error {
 	archive, err := zip.OpenReader(path)
 	if err != nil {
-		return fmt.Errorf("文件不是有效的 APK")
+		return userErr("文件不是有效的 APK")
 	}
 	defer archive.Close()
 	hasManifest := false
@@ -264,7 +280,7 @@ func validateAPKArchive(path string) error {
 		}
 	}
 	if !hasManifest || !hasDex {
-		return fmt.Errorf("APK 缺少 AndroidManifest.xml 或 DEX 文件")
+		return userErr("APK 缺少 AndroidManifest.xml 或 DEX 文件")
 	}
 	return nil
 }
@@ -396,8 +412,10 @@ func (m *Manager) download(ctx context.Context, key, version string, asset githu
 		CachedAt:  now,
 		LocalURL:  m.localURL(version, asset.Name),
 	}
-	raw, _ := json.MarshalIndent(meta, "", "  ")
-	_ = os.WriteFile(finalPath+".meta.json", raw, 0o600)
+	if err := writeMetaAtomic(finalPath+".meta.json", meta); err != nil {
+		m.fail(key, fmt.Errorf("write metadata: %w", err))
+		return
+	}
 
 	m.mu.Lock()
 	m.jobs[key] = &job{state: State{
@@ -410,7 +428,7 @@ func (m *Manager) download(ctx context.Context, key, version string, asset githu
 		CachedAt:   &now,
 	}}
 	m.mu.Unlock()
-	m.prune()
+	m.prune(version)
 }
 
 func (m *Manager) progress(key string, delta int64) {
@@ -483,12 +501,22 @@ func (m *Manager) localURL(version, assetName string) string {
 	return fmt.Sprintf("%s/downloads/%s/%s", m.baseURL, url.PathEscape(version), url.PathEscape(assetName))
 }
 
-func (m *Manager) prune() {
+// prune removes old version dirs beyond retention, never touching keepVersion
+// or any version with an in-progress job.
+func (m *Manager) prune(keepVersion string) {
 	root := filepath.Join(m.dir, "versions")
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return
 	}
+	active := map[string]bool{keepVersion: true}
+	m.mu.Lock()
+	for _, current := range m.jobs {
+		if current.state.Status == StatusDownloading {
+			active[current.state.Version] = true
+		}
+	}
+	m.mu.Unlock()
 	type versionDir struct {
 		name string
 		mod  time.Time
@@ -505,6 +533,9 @@ func (m *Manager) prune() {
 	}
 	sort.Slice(dirs, func(i, j int) bool { return dirs[i].mod.After(dirs[j].mod) })
 	for index := m.retention; index < len(dirs); index++ {
+		if active[dirs[index].name] {
+			continue
+		}
 		_ = os.RemoveAll(filepath.Join(root, dirs[index].name))
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -187,6 +188,16 @@ func (s *Store) Sync(ctx context.Context, category string, items []Item) error {
 	return tx.Commit()
 }
 
+// ErrNotFound is returned when the target site source does not exist.
+var ErrNotFound = errors.New("站点不存在")
+
+// ErrDuplicateAPIBase is returned when another site in the same category already uses the API base.
+var ErrDuplicateAPIBase = errors.New("api_base 已存在")
+
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
 func (s *Store) Upsert(ctx context.Context, category string, item Item) (Record, error) {
 	if item.APIBase == "" {
 		return Record{}, errors.New("API 地址为空")
@@ -238,7 +249,7 @@ func (s *Store) SetAvailability(ctx context.Context, id int64, availability Avai
 		return Record{}, err
 	}
 	if changed == 0 {
-		return Record{}, errors.New("站点不存在")
+		return Record{}, ErrNotFound
 	}
 	return s.Get(ctx, id)
 }
@@ -288,6 +299,9 @@ func (s *Store) Update(ctx context.Context, id int64, item Record) error {
 		WHERE id = ?
 	`, item.Name, item.RootURL, item.APIBase, item.Description, AvailabilityUnknown, time.Now().Unix(), id)
 	if err != nil {
+		if isUniqueViolation(err) {
+			return ErrDuplicateAPIBase
+		}
 		return err
 	}
 	changed, err := result.RowsAffected()
@@ -295,7 +309,7 @@ func (s *Store) Update(ctx context.Context, id int64, item Record) error {
 		return err
 	}
 	if changed == 0 {
-		return errors.New("站点不存在")
+		return ErrNotFound
 	}
 	return nil
 }
@@ -314,7 +328,7 @@ func (s *Store) SetTop(ctx context.Context, category string, id int64) error {
 		return err
 	}
 	if exists == 0 {
-		return errors.New("站点不存在")
+		return ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE site_sources
@@ -340,7 +354,7 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 		return err
 	}
 	if changed == 0 {
-		return errors.New("站点不存在")
+		return ErrNotFound
 	}
 	return nil
 }

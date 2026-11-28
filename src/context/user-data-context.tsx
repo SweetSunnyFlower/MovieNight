@@ -88,6 +88,7 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
   const db = useSQLiteContext();
   const { space } = useSpace();
   const spaceRef = useRef(space);
+  const favoriteTogglesRef = useRef<Set<string>>(new Set());
   const [favorites, setFavorites] = useState<FavoriteRecord[]>([]);
   const [liveFavorites, setLiveFavorites] = useState<LiveFavoriteRecord[]>([]);
   const [searchHistory, setSearchHistory] = useState<SearchHistoryRecord[]>([]);
@@ -135,12 +136,20 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const toggleFavorite = useCallback(async (input: FavoriteInput) => {
-    if (isFavorite(input.siteUrl, input.vodId)) {
-      await dbDeleteFavorite(db, input.siteUrl, input.vodId, space);
-    } else {
-      await upsertFavorite(db, input, space);
+    const key = `vod:${space}:${input.siteUrl}:${input.vodId}`;
+    const pending = favoriteTogglesRef.current;
+    if (pending.has(key)) return;
+    pending.add(key);
+    try {
+      if (isFavorite(input.siteUrl, input.vodId)) {
+        await dbDeleteFavorite(db, input.siteUrl, input.vodId, space);
+      } else {
+        await upsertFavorite(db, input, space);
+      }
+      await refreshUserData();
+    } finally {
+      pending.delete(key);
     }
-    await refreshUserData();
   }, [db, isFavorite, refreshUserData, space]);
 
   const isLiveFavorite = useCallback(
@@ -152,15 +161,21 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const toggleLiveFavorite = useCallback(async (input: LiveFavoriteInput) => {
-    if (isLiveFavorite(
-      input.kind,
-      liveFavoriteChannelKey(input.kind, input.channelId, input.channelUrl)
-    )) {
-      await dbDeleteLiveFavorite(db, liveFavoriteId(input, space));
-    } else {
-      await upsertLiveFavorite(db, input, space);
+    const channelKey = liveFavoriteChannelKey(input.kind, input.channelId, input.channelUrl);
+    const key = `live:${space}:${input.kind}:${channelKey}`;
+    const pending = favoriteTogglesRef.current;
+    if (pending.has(key)) return;
+    pending.add(key);
+    try {
+      if (isLiveFavorite(input.kind, channelKey)) {
+        await dbDeleteLiveFavorite(db, liveFavoriteId(input, space));
+      } else {
+        await upsertLiveFavorite(db, input, space);
+      }
+      await refreshUserData();
+    } finally {
+      pending.delete(key);
     }
-    await refreshUserData();
   }, [db, isLiveFavorite, refreshUserData, space]);
 
   const addSearchHistory = useCallback(async (keyword: string, siteUrl: string, siteName: string, resultCount: number) => {

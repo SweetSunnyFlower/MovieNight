@@ -120,11 +120,15 @@ export async function fetchVodDetail(
 export function parseEpisodes(vodPlayUrl: string, vodPlayFrom?: string, baseUrl?: string): Episode[] {
   if (!vodPlayUrl) return [];
 
-  const sourceNames = vodPlayFrom?.split('$$$').map((item) => item.trim()).filter(Boolean) ?? [];
-  const groups = vodPlayUrl.split('$$$').filter(Boolean);
+  const rawNames = vodPlayFrom?.split('$$$').map((item) => item.trim()) ?? [];
+  // Filter url groups and source names together so indices stay aligned.
+  const pairs = vodPlayUrl
+    .split('$$$')
+    .map((group, index) => ({ group, name: rawNames[index] || undefined }))
+    .filter((pair) => pair.group.trim());
 
-  return groups.flatMap((group, sourceIndex) => {
-    const source = sourceNames[sourceIndex] || (groups.length > 1 ? `线路 ${sourceIndex + 1}` : undefined);
+  return pairs.flatMap(({ group, name: sourceName }, sourceIndex) => {
+    const source = sourceName || (pairs.length > 1 ? `线路 ${sourceIndex + 1}` : undefined);
     return group
       .split(/[#\n]+/)
       .filter(Boolean)
