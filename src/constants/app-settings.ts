@@ -8,6 +8,18 @@ export const APP_THEME_SYSTEM = 'system';
 export const APP_THEME_LIGHT = 'light';
 export const APP_THEME_DARK = 'dark';
 export type AppThemePreference = typeof APP_THEME_SYSTEM | typeof APP_THEME_LIGHT | typeof APP_THEME_DARK;
+export const APP_SKIN_SETTING_KEY = 'app.skin';
+export const APP_SKIN_DEFAULT = 'default';
+export const APP_SKIN_BLACK_GOLD = 'black-gold';
+export const APP_SKIN_ORANGE_RED = 'orange-red';
+export const APP_SKIN_BLUE_GOLD = 'blue-gold';
+export const APP_SKIN_PURPLE_GOLD = 'purple-gold';
+export type AppSkinPreference =
+  | typeof APP_SKIN_DEFAULT
+  | typeof APP_SKIN_BLACK_GOLD
+  | typeof APP_SKIN_ORANGE_RED
+  | typeof APP_SKIN_BLUE_GOLD
+  | typeof APP_SKIN_PURPLE_GOLD;
 export const DEFAULT_HLS_CONCURRENT_DOWNLOADS = 3;
 export const MIN_HLS_CONCURRENT_DOWNLOADS = 1;
 export const MAX_HLS_CONCURRENT_DOWNLOADS = 8;
