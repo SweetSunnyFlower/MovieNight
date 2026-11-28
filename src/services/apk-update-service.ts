@@ -5,7 +5,8 @@ import { canInstallApk, validateApkMetadata, validateApkUrl } from '@/utils/apk-
 
 const APK_MIME_TYPE = 'application/vnd.android.package-archive';
 const APK_DIRECTORY_NAME = 'app-updates';
-const APK_FILE_NAME = 'movie-update.apk';
+const APK_FILE_PREFIX = 'movie-update';
+const APK_FILE_EXTENSION = '.apk';
 const FLAG_GRANT_READ_URI_PERMISSION = 1;
 const FLAG_ACTIVITY_NEW_TASK = 0x10000000;
 
@@ -26,7 +27,29 @@ function getApkFileUri() {
     throw new Error('无法访问应用缓存目录');
   }
 
-  return `${FileSystem.cacheDirectory}${APK_DIRECTORY_NAME}/${APK_FILE_NAME}`;
+  // 唯一文件名：部分系统安装器会按固定路径缓存旧的 APK 解析结果，
+  // 复用同一个文件名会导致新版本被识别成旧版本。
+  return `${FileSystem.cacheDirectory}${APK_DIRECTORY_NAME}/${APK_FILE_PREFIX}-${Date.now()}${APK_FILE_EXTENSION}`;
+}
+
+async function cleanupOldUpdateFiles(apkDir: string, currentFileName: string) {
+  try {
+    const entries = await FileSystem.readDirectoryAsync(apkDir);
+    await Promise.all(
+      entries
+        .filter(
+          (name) =>
+            name !== currentFileName &&
+            name.startsWith(APK_FILE_PREFIX) &&
+            name.endsWith(APK_FILE_EXTENSION)
+        )
+        .map((name) =>
+          FileSystem.deleteAsync(`${apkDir}${name}`, { idempotent: true }).catch(() => undefined)
+        )
+    );
+  } catch {
+    // 清理旧文件失败不影响本次更新。
+  }
 }
 
 export async function downloadAndInstallApk(updateUrl: string, options: DownloadAndInstallApkOptions = {}) {
@@ -37,9 +60,10 @@ export async function downloadAndInstallApk(updateUrl: string, options: Download
 
   const apkUri = getApkFileUri();
   const apkDir = apkUri.slice(0, apkUri.lastIndexOf('/') + 1);
+  const apkFileName = apkUri.slice(apkDir.length);
 
   await FileSystem.makeDirectoryAsync(apkDir, { intermediates: true });
-  await FileSystem.deleteAsync(apkUri, { idempotent: true });
+  await cleanupOldUpdateFiles(apkDir, apkFileName);
 
   const downloadTask = FileSystem.createDownloadResumable(updateUrl, apkUri, {}, (progressData) => {
     const { totalBytesExpectedToWrite, totalBytesWritten } = progressData;
