@@ -37,4 +37,18 @@ describe('parseEpisodes', () => {
 
     await expect(searchVod('https://site.example', '测试')).rejects.toMatchObject({ name: 'AbortError' });
   });
+
+  it('preserves CMS vod IDs larger than the JavaScript safe integer limit', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      '{"code":1,"msg":"数据列表","page":"1","pagecount":1,"limit":"20","total":1,"list":[{"vod_id":647971966203986181,"vod_name":"永不失联的通讯班","vod_pic":"","vod_year":"2026","vod_area":"","vod_remarks":"","type_name":"内地剧"}]}',
+      {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      },
+    )));
+
+    const result = await searchVod('https://site.example', '永不');
+
+    expect(result.list[0].vod_id).toBe('647971966203986181');
+  });
 });

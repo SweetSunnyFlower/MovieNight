@@ -421,7 +421,7 @@ export default function PlayerScreen() {
         return await addWatchHistory({
           siteUrl: context.siteUrl ?? '',
           detailUrl: context.detailUrl ?? '',
-          vodId: vodId ? Number(vodId) : null,
+          vodId: vodId ?? null,
           vodName: vodNameParam ?? currentDetail?.vod_name ?? fallbackTitle,
           vodPic: currentDetail?.vod_pic ?? '',
           episodeName: episodeName ?? '',
@@ -683,7 +683,7 @@ export default function PlayerScreen() {
     }
 
     setLoadingDetail(true);
-    fetchVodDetail(siteUrl, Number(vodId), controller.signal)
+    fetchVodDetail(siteUrl, vodId, controller.signal)
       .then((data) => {
         if (!cancelled) {
           setDetail(data);

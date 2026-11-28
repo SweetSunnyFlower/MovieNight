@@ -9,7 +9,7 @@ export interface CmsApiResponse<T> {
 }
 
 export interface VodItem {
-  vod_id: number;
+  vod_id: string;
   vod_name: string;
   vod_pic: string;
   vod_year: string;

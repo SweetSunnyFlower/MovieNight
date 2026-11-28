@@ -2,7 +2,7 @@ export interface FavoriteRecord {
   id: string;
   siteUrl: string;
   detailUrl: string;
-  vodId: number;
+  vodId: string;
   vodName: string;
   vodPic: string;
   vodYear: string;
@@ -30,7 +30,7 @@ export interface WatchHistoryRecord {
   id: string;
   siteUrl: string;
   detailUrl: string;
-  vodId: number | null;
+  vodId: string | null;
   vodName: string;
   vodPic: string;
   episodeName: string;

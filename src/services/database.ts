@@ -9,7 +9,19 @@ import { liveFavoriteChannelKey } from '@/utils/live-favorite';
 import { scopedSpaceId } from '@/utils/space';
 import { stableWatchHistoryId } from '@/utils/watch-history';
 
-function favoriteId(siteUrl: string, vodId: number, space: AppSpace) {
+const VOD_ID_DB_PREFIX = 'vod:';
+
+function encodeVodId(vodId: string) {
+  return `${VOD_ID_DB_PREFIX}${vodId}`;
+}
+
+function decodeVodId(value: string | number | null) {
+  if (value === null) return null;
+  const text = String(value);
+  return text.startsWith(VOD_ID_DB_PREFIX) ? text.slice(VOD_ID_DB_PREFIX.length) : text;
+}
+
+function favoriteId(siteUrl: string, vodId: string, space: AppSpace) {
   return scopedSpaceId(space, `${siteUrl}::${vodId}`);
 }
 
@@ -376,6 +388,15 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
 
   await migrateFavoriteVodsSpace(db);
   await migrateSearchHistorySpace(db);
+  await db.execAsync(`
+    UPDATE favorite_vods
+    SET vodId = 'vod:' || CAST(vodId AS TEXT)
+    WHERE CAST(vodId AS TEXT) NOT LIKE 'vod:%';
+    UPDATE watch_history
+    SET vodId = 'vod:' || CAST(vodId AS TEXT)
+    WHERE vodId IS NOT NULL
+      AND CAST(vodId AS TEXT) NOT LIKE 'vod:%';
+  `);
 
   const siteColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(sites)');
   const existingSiteColumns = new Set(siteColumns.map((column) => column.name));
@@ -838,12 +859,12 @@ export async function deleteDownload(db: SQLiteDatabase, id: string) {
 // ===== User Data CRUD =====
 
 export async function getFavorites(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
-  return db.getAllAsync<{
+  const rows = await db.getAllAsync<{
     id: string;
     space: AppSpace;
     siteUrl: string;
     detailUrl: string;
-    vodId: number;
+    vodId: string | number;
     vodName: string;
     vodPic: string;
     vodYear: string;
@@ -853,6 +874,10 @@ export async function getFavorites(db: SQLiteDatabase, space: AppSpace = getCurr
     createdAt: number;
     updatedAt: number;
   }>('SELECT * FROM favorite_vods WHERE space = ? ORDER BY updatedAt DESC', [space]);
+  return rows.map((row) => ({
+    ...row,
+    vodId: decodeVodId(row.vodId) ?? '',
+  }));
 }
 
 export async function upsertFavorite(db: SQLiteDatabase, input: FavoriteInput, space: AppSpace = getCurrentSpace()) {
@@ -873,7 +898,7 @@ export async function upsertFavorite(db: SQLiteDatabase, input: FavoriteInput, s
       space,
       input.siteUrl,
       input.detailUrl,
-      input.vodId,
+      encodeVodId(input.vodId),
       input.vodName,
       input.vodPic,
       input.vodYear,
@@ -884,14 +909,14 @@ export async function upsertFavorite(db: SQLiteDatabase, input: FavoriteInput, s
   );
 }
 
-export async function deleteFavorite(db: SQLiteDatabase, siteUrl: string, vodId: number, space: AppSpace = getCurrentSpace()) {
-  await db.runAsync('DELETE FROM favorite_vods WHERE siteUrl = ? AND vodId = ? AND space = ?', [siteUrl, vodId, space]);
+export async function deleteFavorite(db: SQLiteDatabase, siteUrl: string, vodId: string, space: AppSpace = getCurrentSpace()) {
+  await db.runAsync('DELETE FROM favorite_vods WHERE siteUrl = ? AND vodId = ? AND space = ?', [siteUrl, encodeVodId(vodId), space]);
 }
 
-export async function isFavoriteVod(db: SQLiteDatabase, siteUrl: string, vodId: number, space: AppSpace = getCurrentSpace()) {
+export async function isFavoriteVod(db: SQLiteDatabase, siteUrl: string, vodId: string, space: AppSpace = getCurrentSpace()) {
   const row = await db.getFirstAsync<{ id: string }>(
     'SELECT id FROM favorite_vods WHERE siteUrl = ? AND vodId = ? AND space = ? LIMIT 1',
-    [siteUrl, vodId, space]
+    [siteUrl, encodeVodId(vodId), space]
   );
   return !!row;
 }
@@ -941,12 +966,12 @@ export async function clearSearchHistory(db: SQLiteDatabase, space: AppSpace = g
 }
 
 export async function getWatchHistory(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
-  return db.getAllAsync<{
+  const rows = await db.getAllAsync<{
     id: string;
     space: AppSpace;
     siteUrl: string;
     detailUrl: string;
-    vodId: number | null;
+    vodId: string | number | null;
     vodName: string;
     vodPic: string;
     episodeName: string;
@@ -959,6 +984,10 @@ export async function getWatchHistory(db: SQLiteDatabase, space: AppSpace = getC
     createdAt: number;
     updatedAt: number;
   }>('SELECT * FROM watch_history WHERE space = ? ORDER BY updatedAt DESC LIMIT 100', [space]);
+  return rows.map((row) => ({
+    ...row,
+    vodId: decodeVodId(row.vodId),
+  }));
 }
 
 export async function upsertWatchHistory(db: SQLiteDatabase, input: WatchHistoryInput, space: AppSpace = getCurrentSpace()) {
@@ -985,7 +1014,7 @@ export async function upsertWatchHistory(db: SQLiteDatabase, input: WatchHistory
       space,
       input.siteUrl,
       input.detailUrl,
-      input.vodId ?? null,
+      input.vodId ? encodeVodId(input.vodId) : null,
       input.vodName,
       input.vodPic,
       input.episodeName,

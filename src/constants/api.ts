@@ -16,7 +16,7 @@ export const CMS_ENDPOINTS = {
     if (year) params.set('year', year);
     return `${resolveCmsBaseUrl(siteUrl)}?${params.toString()}`;
   },
-  detail: (siteUrl: string, id: number) =>
+  detail: (siteUrl: string, id: string | number) =>
     `${resolveCmsBaseUrl(siteUrl)}?ac=detail&ids=${id}`,
 } as const;
 

@@ -14,7 +14,7 @@ export function canonicalEpisodeUrl(episodeUrl: string) {
 
 export function stableWatchHistoryId(input: {
   siteUrl?: string;
-  vodId?: number | null;
+  vodId?: string | null;
   sourceIndex?: number | null;
   sourceName?: string;
   episodeName?: string;

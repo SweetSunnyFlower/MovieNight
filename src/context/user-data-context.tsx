@@ -44,7 +44,7 @@ interface UserDataContextValue {
   watchHistory: WatchHistoryRecord[];
   liveWatchHistory: LiveWatchHistoryRecord[];
   refreshUserData: () => Promise<void>;
-  isFavorite: (siteUrl: string, vodId: number) => boolean;
+  isFavorite: (siteUrl: string, vodId: string) => boolean;
   isLiveFavorite: (kind: 'm3u' | 'library', key: string) => boolean;
   toggleFavorite: (input: FavoriteInput) => Promise<void>;
   toggleLiveFavorite: (input: LiveFavoriteInput) => Promise<void>;
@@ -130,7 +130,7 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
   }, [refreshUserData, space]);
 
   const isFavorite = useCallback(
-    (siteUrl: string, vodId: number) => favorites.some((item) => item.siteUrl === siteUrl && item.vodId === vodId),
+    (siteUrl: string, vodId: string) => favorites.some((item) => item.siteUrl === siteUrl && item.vodId === vodId),
     [favorites]
   );
 

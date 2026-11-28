@@ -5,7 +5,7 @@ describe('stableWatchHistoryId', () => {
   it('ignores temporary query tokens in episode URLs', () => {
     const base = {
       siteUrl: 'https://site.example',
-      vodId: 7,
+      vodId: '7',
       sourceIndex: 1,
       sourceName: '线路 A',
       episodeName: '第1集',
@@ -29,7 +29,7 @@ describe('stableWatchHistoryId', () => {
   it('prefixes hidden-space ids', () => {
     const input = {
       siteUrl: 'https://site.example',
-      vodId: 7,
+      vodId: '7',
       sourceIndex: 1,
       sourceName: '线路 A',
       episodeName: '第1集',

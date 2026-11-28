@@ -1,6 +1,6 @@
 import { CMS_ENDPOINTS } from '@/constants/api';
 import type { CmsApiResponse, VodItem, VodDetail, VodClass, Episode } from '@/models/vod';
-import { fetchJsonWithTimeout, isAbortError } from '@/services/http';
+import { fetchTextWithTimeout, isAbortError } from '@/services/http';
 
 function splitFirstDollar(segment: string) {
   const index = segment.indexOf('$');
@@ -30,6 +30,23 @@ function isM3u8Url(url: string) {
   return /\.m3u8(?:[?#]|$)|m3u8/i.test(url);
 }
 
+function parseCmsResponse<T>(text: string): T {
+  const withStringIds = text.replace(
+    /("vod_id"\s*:\s*)(-?\d+)(?=\s*[,}])/g,
+    '$1"$2"',
+  );
+  return JSON.parse(withStringIds) as T;
+}
+
+async function fetchCmsJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const text = await fetchTextWithTimeout(url, { signal });
+  try {
+    return parseCmsResponse<T>(text);
+  } catch {
+    throw new Error('服务器返回的数据格式无效');
+  }
+}
+
 export async function searchVod(
   siteUrl: string,
   keyword: string,
@@ -38,7 +55,7 @@ export async function searchVod(
   const url = CMS_ENDPOINTS.search(siteUrl, keyword);
   try {
     console.log('[CMS API] Searching:', url);
-    const data = await fetchJsonWithTimeout<CmsApiResponse<VodItem>>(url, { signal });
+    const data = await fetchCmsJson<CmsApiResponse<VodItem>>(url, signal);
     console.log('[CMS API] Search results:', data.list?.length ?? 0, 'items, total:', data.total);
     return data;
   } catch (err) {
@@ -52,7 +69,7 @@ export async function fetchCategories(siteUrl: string, signal?: AbortSignal): Pr
   const url = CMS_ENDPOINTS.categories(siteUrl);
   try {
     console.log('[CMS API] Fetching categories:', url);
-    const data = await fetchJsonWithTimeout<{ class?: VodClass[] }>(url, { signal });
+    const data = await fetchCmsJson<{ class?: VodClass[] }>(url, signal);
     return data.class ?? [];
   } catch (err) {
     console.error('[CMS API] Categories fetch error:', err);
@@ -71,7 +88,7 @@ export async function fetchVodByCategory(
   const url = CMS_ENDPOINTS.categoryList(siteUrl, typeId, page, year);
   try {
     console.log('[CMS API] Fetching category:', url);
-    return await fetchJsonWithTimeout<CmsApiResponse<VodItem>>(url, { signal });
+    return await fetchCmsJson<CmsApiResponse<VodItem>>(url, signal);
   } catch (err) {
     console.error('[CMS API] Category fetch error:', err);
     if (isAbortError(err)) throw err;
@@ -81,13 +98,13 @@ export async function fetchVodByCategory(
 
 export async function fetchVodDetail(
   siteUrl: string,
-  id: number,
+  id: string | number,
   signal?: AbortSignal
 ): Promise<VodDetail | null> {
   const url = CMS_ENDPOINTS.detail(siteUrl, id);
   try {
     console.log('[CMS API] Fetching detail:', url);
-    const data = await fetchJsonWithTimeout<CmsApiResponse<VodDetail>>(url, { signal });
+    const data = await fetchCmsJson<CmsApiResponse<VodDetail>>(url, signal);
     return data.list?.[0] ?? null;
   } catch (err) {
     console.error('[CMS API] Detail fetch error:', err);
