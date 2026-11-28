@@ -3,6 +3,11 @@ import { SettingsSkeleton } from '@/components/skeletons/page-skeletons';
 import { UpdateDownloadProgressModal } from '@/components/update-download-progress-modal';
 import { useAppDialog } from '@/context/app-dialog-context';
 import {
+  APP_SKIN_BLACK_GOLD,
+  APP_SKIN_BLUE_GOLD,
+  APP_SKIN_DEFAULT,
+  APP_SKIN_ORANGE_RED,
+  APP_SKIN_PURPLE_GOLD,
   APP_THEME_DARK,
   APP_THEME_LIGHT,
   APP_THEME_SYSTEM,
@@ -13,11 +18,13 @@ import {
   PLAYER_AUTO_NEXT_EPISODE_SETTING_KEY,
   PLAYER_AUTO_PLAY_SETTING_KEY,
   PLAYER_RECORD_PROGRESS_SETTING_KEY,
+  type AppSkinPreference,
   type AppThemePreference,
 } from '@/constants/app-settings';
+import { SKIN_LABELS, SKINS } from '@/constants/theme';
 import { useAppTheme } from '@/context/app-theme-context';
 import { useSpace } from '@/context/space-context';
-import { useThemeName } from '@/hooks/use-theme';
+import { useScreenPalette, useThemeName, type ScreenPalette } from '@/hooks/use-theme';
 import type { AppVersionUpdateInfo } from '@/models/app-version';
 import { downloadAndInstallApk } from '@/services/apk-update-service';
 import { getAppSetting, setAppSetting } from '@/services/database';
@@ -46,6 +53,16 @@ const THEME_OPTIONS: Array<{ label: string; value: AppThemePreference }> = [
   { label: '深色', value: APP_THEME_DARK },
 ];
 
+const SKIN_OPTIONS: Array<{ label: string; value: AppSkinPreference }> = (
+  [
+    APP_SKIN_DEFAULT,
+    APP_SKIN_BLACK_GOLD,
+    APP_SKIN_ORANGE_RED,
+    APP_SKIN_BLUE_GOLD,
+    APP_SKIN_PURPLE_GOLD,
+  ] as const
+).map((value) => ({ value, label: SKIN_LABELS[value] }));
+
 function getUpdateMessage(latestVersion: string, releaseNotes?: string) {
   const currentVersion = getCurrentAppVersion();
   const lines = [`当前版本：${currentVersion}`, `最新版本：${latestVersion}`];
@@ -66,10 +83,9 @@ export default function SettingsScreen() {
   const db = useSQLiteContext();
   const router = useRouter();
   const dialog = useAppDialog();
-  const { themePreference, setThemePreference } = useAppTheme();
+  const { themePreference, skinPreference, setThemePreference, setSkinPreference } = useAppTheme();
   const { space, toggleSpace } = useSpace();
-  const isDark = useThemeName() === 'dark';
-  const palette = isDark ? darkPalette : lightPalette;
+  const palette = useScreenPalette();
   const [autoPlay, setAutoPlay] = useState(true);
   const [autoNextEpisode, setAutoNextEpisode] = useState(true);
   const [recordProgress, setRecordProgress] = useState(true);
@@ -252,6 +268,11 @@ export default function SettingsScreen() {
               onChange={setThemePreference}
               palette={palette}
             />
+            <SkinChoiceItem
+              value={skinPreference}
+              onChange={(skin) => void setSkinPreference(skin)}
+              palette={palette}
+            />
             <SettingItem
               title="自动播放"
               subtitle="进入播放页后自动开始播放"
@@ -307,13 +328,63 @@ export default function SettingsScreen() {
   );
 }
 
+function SkinChoiceItem({ value, onChange, palette }: {
+  value: AppSkinPreference;
+  onChange: (value: AppSkinPreference) => void;
+  palette: ScreenPalette;
+}) {
+  const themeName = useThemeName();
+
+  return (
+    <View style={[styles.skinSettingItem, { borderBottomColor: palette.border }]}>
+      <View style={styles.settingText}>
+        <Text style={[styles.settingTitle, { color: palette.text }]}>皮肤</Text>
+        <Text style={[styles.settingSubtitle, { color: palette.secondaryText }]}>
+          选择应用配色，明暗模式会同时生效
+        </Text>
+      </View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.skinChoices}>
+        {SKIN_OPTIONS.map((option) => {
+          const selected = option.value === value;
+          const preview = SKINS[option.value][themeName];
+          return (
+            <Pressable
+              key={option.value}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              accessibilityLabel={option.label}
+              style={({ pressed }) => [
+                styles.skinChip,
+                { backgroundColor: palette.card, borderColor: selected ? preview.accent : palette.border },
+                selected && styles.skinChipSelected,
+                pressed && { opacity: 0.72 },
+              ]}
+              onPress={() => onChange(option.value)}>
+              <View style={styles.skinDots}>
+                <View style={[styles.skinDot, { backgroundColor: preview.background }]} />
+                <View style={[styles.skinDot, { backgroundColor: preview.accent }]} />
+              </View>
+              <Text style={[styles.skinChipText, { color: selected ? preview.accent : palette.secondaryText }]}>
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
 function ChoiceSettingItem({ title, subtitle, value, options, onChange, palette }: {
   title: string;
   subtitle: string;
   value: AppThemePreference;
   options: Array<{ label: string; value: AppThemePreference }>;
   onChange: (value: AppThemePreference) => void;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
 }) {
   return (
     <View style={[styles.choiceSettingItem, { borderBottomColor: palette.border }]}>
@@ -349,7 +420,7 @@ function SettingItem({ title, subtitle, value, onValueChange, palette }: {
   subtitle: string;
   value: boolean;
   onValueChange: (value: boolean) => void;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
 }) {
   return (
     <View style={[styles.settingItem, { borderBottomColor: palette.border }]}>
@@ -372,7 +443,7 @@ function ActionSettingItem({ title, subtitle, disabled, onPress, palette }: {
   subtitle: string;
   disabled?: boolean;
   onPress: () => void;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
 }) {
   return (
     <Pressable
@@ -400,7 +471,7 @@ function NumberSettingItem({ title, subtitle, value, min, max, onChange, palette
   min: number;
   max: number;
   onChange: (value: number) => void;
-  palette: typeof lightPalette;
+  palette: ScreenPalette;
 }) {
   const canDecrease = value > min;
   const canIncrease = value < max;
@@ -430,24 +501,6 @@ function NumberSettingItem({ title, subtitle, value, min, max, onChange, palette
   );
 }
 
-const lightPalette = {
-  background: '#F7F7F5',
-  text: '#111111',
-  inverseText: '#FFFFFF',
-  secondaryText: '#8A8A8A',
-  border: '#E8E8E6',
-  segmentBackground: '#ECECEA',
-};
-
-const darkPalette = {
-  background: '#0F0F0F',
-  text: '#FAFAFA',
-  inverseText: '#111111',
-  secondaryText: '#8E8E8E',
-  border: '#2A2A2A',
-  segmentBackground: '#1D1D1D',
-};
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -475,6 +528,12 @@ const styles = StyleSheet.create({
     opacity: 0.52,
   },
   choiceSettingItem: {
+    minHeight: 92,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+  },
+  skinSettingItem: {
     minHeight: 92,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -509,6 +568,38 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   choiceText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '800',
+  },
+  skinChoices: {
+    gap: 8,
+    paddingRight: 4,
+  },
+  skinChip: {
+    minWidth: 76,
+    height: 56,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  skinChipSelected: {
+    borderWidth: 2,
+  },
+  skinDots: {
+    flexDirection: 'row',
+  },
+  skinDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  skinChipText: {
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '800',
