@@ -4,9 +4,11 @@ import type { AppVersionUpdateInfo } from '@/models/app-version';
 import { downloadAndInstallApk } from '@/services/apk-update-service';
 import { checkAppVersionUpdate, getCurrentAppVersion } from '@/services/app-version-service';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { shouldBlockAppUse } from '@/utils/app-update-policy';
 import { useThemeName } from '@/hooks/use-theme';
+
+const FORCE_UPDATE_DIALOG_HEIGHT = Math.min(520, Dimensions.get('window').height * 0.72);
 
 function getUpdateMessage(latestVersion: string, releaseNotes?: string) {
   const currentVersion = getCurrentAppVersion();
@@ -98,6 +100,7 @@ export function AppVersionUpdateChecker() {
         title: '发现新版本',
         message: getUpdateMessage(updateInfo.latestVersion, updateInfo.releaseNotes),
         cancelable: true,
+        scrollable: true,
         buttons: [
           { text: '稍后再说', style: 'cancel' },
           { text: '立即更新', onPress: () => installUpdate(updateInfo) },
@@ -124,16 +127,27 @@ export function AppVersionUpdateChecker() {
         statusBarTranslucent
         onRequestClose={() => {}}>
         <View style={[styles.modalRoot, { backgroundColor: palette.backdrop }]}>
-          <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+          <View
+            style={[
+              styles.card,
+              styles.forceUpdateCard,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}>
             <Text style={[styles.title, { color: palette.text }]}>发现重要更新</Text>
-            <Text style={[styles.message, { color: palette.secondaryText }]}>
-              {blockingUpdate
-                ? getUpdateMessage(blockingUpdate.latestVersion, blockingUpdate.releaseNotes)
-                : ''}
-            </Text>
-            {blockingError ? (
-              <Text style={[styles.error, { color: palette.danger }]}>{blockingError}</Text>
-            ) : null}
+            <ScrollView
+              style={styles.contentScroll}
+              contentContainerStyle={styles.contentScrollContent}
+              nestedScrollEnabled
+              showsVerticalScrollIndicator>
+              <Text style={[styles.message, { color: palette.secondaryText }]}>
+                {blockingUpdate
+                  ? getUpdateMessage(blockingUpdate.latestVersion, blockingUpdate.releaseNotes)
+                  : ''}
+              </Text>
+              {blockingError ? (
+                <Text style={[styles.error, { color: palette.danger }]}>{blockingError}</Text>
+              ) : null}
+            </ScrollView>
             <Pressable
               style={({ pressed }) => [
                 styles.button,
@@ -196,6 +210,9 @@ const styles = StyleSheet.create({
     shadowRadius: 28,
     elevation: 8,
   },
+  forceUpdateCard: {
+    height: FORCE_UPDATE_DIALOG_HEIGHT,
+  },
   title: {
     fontSize: 18,
     lineHeight: 24,
@@ -208,6 +225,13 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     fontWeight: '500',
     textAlign: 'center',
+  },
+  contentScroll: {
+    flex: 1,
+    marginTop: 12,
+  },
+  contentScrollContent: {
+    paddingBottom: 8,
   },
   error: {
     marginTop: 14,

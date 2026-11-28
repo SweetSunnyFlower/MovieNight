@@ -158,6 +158,7 @@ export default function SettingsScreen() {
       title: updateInfo.forceUpdate ? '发现重要更新' : '发现新版本',
       message: getUpdateMessage(updateInfo.latestVersion, updateInfo.releaseNotes),
       cancelable: !updateInfo.forceUpdate,
+      scrollable: true,
       buttons: updateInfo.forceUpdate
         ? [
             {

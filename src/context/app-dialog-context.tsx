@@ -1,6 +1,6 @@
 import { useThemeName } from '@/hooks/use-theme';
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 type AppDialogButtonStyle = 'default' | 'cancel' | 'destructive';
 
@@ -16,6 +16,7 @@ type ShowDialogOptions = {
   message?: string;
   buttons?: AppDialogButton[];
   cancelable?: boolean;
+  scrollable?: boolean;
 };
 
 type ConfirmDialogOptions = {
@@ -40,6 +41,7 @@ type AppDialogContextValue = {
 };
 
 const AppDialogContext = createContext<AppDialogContextValue | null>(null);
+const SCROLLABLE_DIALOG_HEIGHT = Math.min(520, Dimensions.get('window').height * 0.72);
 
 function defaultButtons(buttons?: AppDialogButton[]) {
   return buttons && buttons.length > 0 ? buttons : [{ text: '确定' }];
@@ -142,11 +144,30 @@ export function AppDialogProvider({ children }: { children: React.ReactNode }) {
       <Modal transparent visible={!!options} animationType="fade" statusBarTranslucent onRequestClose={dismissDialog}>
         <View style={styles.modalRoot}>
           <Pressable style={styles.backdrop} onPress={dismissDialog} />
-          <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+          <View
+            style={[
+              styles.card,
+              options?.scrollable && styles.scrollableCard,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}>
             {options ? (
               <>
                 <Text style={[styles.title, { color: palette.text }]}>{options.title}</Text>
-                {options.message ? <Text style={[styles.message, { color: palette.secondaryText }]}>{options.message}</Text> : null}
+                {options.message ? (
+                  options.scrollable ? (
+                    <ScrollView
+                      style={styles.messageScroll}
+                      contentContainerStyle={styles.messageScrollContent}
+                      nestedScrollEnabled
+                      showsVerticalScrollIndicator>
+                      <Text style={[styles.message, styles.scrollableMessage, { color: palette.secondaryText }]}>
+                        {options.message}
+                      </Text>
+                    </ScrollView>
+                  ) : (
+                    <Text style={[styles.message, { color: palette.secondaryText }]}>{options.message}</Text>
+                  )
+                ) : null}
                 <View style={[styles.buttonStack, { borderTopColor: palette.border }]}>
                   {buttons.map((button, index) => {
                     const isDestructive = button.style === 'destructive';
@@ -233,6 +254,9 @@ const styles = StyleSheet.create({
     shadowRadius: 28,
     elevation: 6,
   },
+  scrollableCard: {
+    height: SCROLLABLE_DIALOG_HEIGHT,
+  },
   title: {
     paddingHorizontal: 24,
     fontSize: 18,
@@ -248,6 +272,16 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     fontWeight: '500',
     textAlign: 'center',
+  },
+  messageScroll: {
+    flex: 1,
+    marginTop: 10,
+  },
+  messageScrollContent: {
+    paddingBottom: 8,
+  },
+  scrollableMessage: {
+    marginTop: 0,
   },
   buttonStack: {
     marginTop: 22,
