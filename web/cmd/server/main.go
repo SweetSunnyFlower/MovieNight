@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"movie-night/web/internal/cache"
 	"movie-night/web/internal/config"
 	"movie-night/web/internal/github"
+	"movie-night/web/internal/sitesource"
 	"movie-night/web/internal/state"
 )
 
@@ -52,6 +54,24 @@ func main() {
 		cfg.DownloadTimeout,
 		&http.Client{},
 	)
+	sourceClient := &http.Client{Timeout: 30 * time.Second}
+	sourceDir := filepath.Dir(cfg.State.Path)
+	siteSources := map[string]*sitesource.Crawler{
+		sitesource.CategoryVideo: sitesource.NewCategory(
+			sitesource.DefaultSourceURL,
+			sitesource.CategoryVideo,
+			filepath.Join(sourceDir, "site-sources-video.json"),
+			12*time.Hour,
+			sourceClient,
+		),
+		sitesource.CategoryX: sitesource.NewCategory(
+			sitesource.DefaultSourceURL,
+			sitesource.CategoryX,
+			filepath.Join(sourceDir, "site-sources-x.json"),
+			12*time.Hour,
+			sourceClient,
+		),
+	}
 	sessions := auth.NewSessionManager(
 		cfg.SessionSecret,
 		cfg.SessionTTL,
@@ -59,7 +79,7 @@ func main() {
 		cfg.Admin.Username,
 		cfg.Admin.Password,
 	)
-	server := api.New(releaseClient, cacheManager, stateStore, sessions, frontend)
+	server := api.New(releaseClient, cacheManager, stateStore, sessions, siteSources, frontend)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Server.Listen,

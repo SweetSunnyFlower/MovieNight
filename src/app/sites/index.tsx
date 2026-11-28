@@ -6,10 +6,10 @@ import { useSpace } from '@/context/space-context';
 import { useThemeName } from '@/hooks/use-theme';
 import type { CmsSite } from '@/models/site';
 import { deleteSite as dbDeleteSite } from '@/services/database';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { useSQLiteContext } from 'expo-sqlite';
-import { Check, Database, Plus, Trash2 } from 'lucide-react-native';
+import { Check, Database, Globe2, Plus, Trash2 } from 'lucide-react-native';
 import { useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -69,6 +69,19 @@ export default function SitesScreen() {
     </Pressable>
   );
 
+  const fetchButton = (
+    <Pressable
+      onPress={() => router.push({
+        pathname: '/sites/import',
+        params: { category: space === 'hidden' ? 'x' : 'video' },
+      } as Href)}
+      hitSlop={10}
+      style={styles.headerAction}>
+      <Globe2 size={17} color={palette.text} strokeWidth={1.9} />
+      <Text style={[styles.headerActionText, { color: palette.text }]}>联网抓取</Text>
+    </Pressable>
+  );
+
   const renderItem = ({ item }: { item: CmsSite }) => {
     const isActive = site?.id === item.id;
 
@@ -104,7 +117,7 @@ export default function SitesScreen() {
       <ScreenHeader
         title="站点管理"
         subtitle={isHydrating ? undefined : `${sites.length} 个资源站${space === 'hidden' ? ' · 隐藏空间' : ''}`}
-        right={addButton}
+        right={<View style={styles.headerActions}>{fetchButton}{addButton}</View>}
       />
       <Text style={[styles.hintText, { color: palette.secondaryText }]}>
         选择资源站后，首页搜索和分类内容会使用该站点。
@@ -140,6 +153,11 @@ const darkPalette = {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
   headerAction: {
     minHeight: 36,
     flexDirection: 'row',

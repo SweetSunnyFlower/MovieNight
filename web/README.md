@@ -2,6 +2,9 @@
 
 Go 服务提供 App 版本接口、GitHub Release APK 异步缓存和 React 管理后台。
 
+额外接口 `GET /api/site-sources?refresh=1` 会从站长资源站 Pro 抓取影视资源站，
+验证 CMS JSON 接口，并将结果缓存到 `data/site-sources.json` 12 小时。
+
 ## 配置
 
 ```bash

@@ -78,8 +78,8 @@ export default function SettingsScreen() {
   const [downloadVisible, setDownloadVisible] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const [isHydrating, setIsHydrating] = useState(true);
-  const versionTapCountRef = useRef(0);
-  const versionTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spaceTapCountRef = useRef(0);
+  const spaceTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -206,34 +206,37 @@ export default function SettingsScreen() {
     }
   }, [checkingUpdate, dialog, showUpdateDialog]);
 
-  const handleVersionPress = useCallback(() => {
-    versionTapCountRef.current += 1;
-    if (versionTapTimerRef.current) clearTimeout(versionTapTimerRef.current);
+  const handleSettingsTitlePress = useCallback(() => {
+    spaceTapCountRef.current += 1;
+    if (spaceTapTimerRef.current) clearTimeout(spaceTapTimerRef.current);
 
-    if (versionTapCountRef.current >= 5) {
-      versionTapCountRef.current = 0;
-      versionTapTimerRef.current = null;
+    if (spaceTapCountRef.current >= 5) {
+      spaceTapCountRef.current = 0;
+      spaceTapTimerRef.current = null;
       toggleSpace();
       return;
     }
 
-    versionTapTimerRef.current = setTimeout(() => {
-      versionTapTimerRef.current = null;
-      versionTapCountRef.current = 0;
-      void checkVersionUpdate();
+    spaceTapTimerRef.current = setTimeout(() => {
+      spaceTapTimerRef.current = null;
+      spaceTapCountRef.current = 0;
     }, 1000);
-  }, [checkVersionUpdate, toggleSpace]);
+  }, [toggleSpace]);
 
   useEffect(() => {
     return () => {
-      if (versionTapTimerRef.current) clearTimeout(versionTapTimerRef.current);
+      if (spaceTapTimerRef.current) clearTimeout(spaceTapTimerRef.current);
     };
   }, []);
 
   return (
     <View style={[styles.container, { backgroundColor: palette.background }]}>
       <UpdateDownloadProgressModal visible={downloadVisible} progress={downloadProgress} />
-      <ScreenHeader title="设置" subtitle={space === 'hidden' ? '隐藏空间' : '应用偏好'} />
+      <ScreenHeader
+        title="设置"
+        subtitle={space === 'hidden' ? '隐藏空间' : '应用偏好'}
+        onTitlePress={handleSettingsTitlePress}
+      />
       <ScrollView contentContainerStyle={isHydrating ? styles.skeletonContent : styles.content}>
         {isHydrating ? (
           <SettingsSkeleton rows={6} />
@@ -292,7 +295,7 @@ export default function SettingsScreen() {
             <ActionSettingItem
               title="版本更新"
               subtitle={checkingUpdate ? '正在检查最新版本...' : `${space === 'hidden' ? '隐藏空间 · ' : ''}当前版本：${getCurrentAppVersion()}`}
-              onPress={handleVersionPress}
+              onPress={checkVersionUpdate}
               palette={palette}
             />
           </>

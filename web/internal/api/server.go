@@ -13,15 +13,17 @@ import (
 	"movie-night/web/internal/auth"
 	"movie-night/web/internal/cache"
 	"movie-night/web/internal/github"
+	"movie-night/web/internal/sitesource"
 	"movie-night/web/internal/state"
 )
 
 type Server struct {
-	releases *github.Client
-	cache    *cache.Manager
-	state    *state.Store
-	sessions *auth.SessionManager
-	frontend fs.FS
+	releases    *github.Client
+	cache       *cache.Manager
+	state       *state.Store
+	sessions    *auth.SessionManager
+	siteSources map[string]*sitesource.Crawler
+	frontend    fs.FS
 }
 
 func New(
@@ -29,20 +31,23 @@ func New(
 	cacheManager *cache.Manager,
 	stateStore *state.Store,
 	sessions *auth.SessionManager,
+	siteSources map[string]*sitesource.Crawler,
 	frontend fs.FS,
 ) *Server {
 	return &Server{
-		releases: releases,
-		cache:    cacheManager,
-		state:    stateStore,
-		sessions: sessions,
-		frontend: frontend,
+		releases:    releases,
+		cache:       cacheManager,
+		state:       stateStore,
+		sessions:    sessions,
+		siteSources: siteSources,
+		frontend:    frontend,
 	}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/app/version", s.publicVersion)
+	mux.HandleFunc("/api/site-sources", s.publicSiteSources)
 	mux.HandleFunc("/api/admin/login", s.adminLogin)
 	mux.HandleFunc("/api/admin/logout", s.adminLogout)
 	mux.Handle("/api/admin/session", s.requireAdmin(http.HandlerFunc(s.adminSession)))
@@ -52,6 +57,32 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/downloads/", s.downloadAPK)
 	mux.HandleFunc("/", s.spa)
 	return securityHeaders(logRequests(mux))
+}
+
+func (s *Server) publicSiteSources(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	if s.siteSources == nil {
+		writeError(w, http.StatusServiceUnavailable, "站点抓取服务未启用")
+		return
+	}
+	category := r.URL.Query().Get("category")
+	if category == "" {
+		category = sitesource.CategoryVideo
+	}
+	source, ok := s.siteSources[category]
+	if !ok {
+		writeError(w, http.StatusBadRequest, "未知站点分类")
+		return
+	}
+	result, err := source.List(r.Context(), r.URL.Query().Get("refresh") == "1")
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "抓取资源站失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 type appVersionResponse struct {

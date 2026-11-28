@@ -11,10 +11,11 @@ interface ScreenHeaderProps {
   subtitle?: string;
   floating?: boolean;
   right?: React.ReactNode;
+  onTitlePress?: () => void;
   style?: StyleProp<Animated.WithAnimatedValue<ViewStyle>>;
 }
 
-export function ScreenHeader({ title, subtitle, floating = false, right, style }: ScreenHeaderProps) {
+export function ScreenHeader({ title, subtitle, floating = false, right, onTitlePress, style }: ScreenHeaderProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const isDark = useThemeName() === 'dark';
@@ -29,6 +30,25 @@ export function ScreenHeader({ title, subtitle, floating = false, right, style }
     }
   };
 
+  const titleContent = (
+    <>
+      <ThemedText
+        type="defaultSemiBold"
+        numberOfLines={1}
+        style={[styles.title, { color: floating ? '#fff' : textColor }]}>
+        {title}
+      </ThemedText>
+      {subtitle ? (
+        <ThemedText
+          type="small"
+          numberOfLines={1}
+          style={{ color: floating ? 'rgba(255,255,255,0.76)' : mutedColor }}>
+          {subtitle}
+        </ThemedText>
+      ) : null}
+    </>
+  );
+
   return (
     <Animated.View
       style={[
@@ -41,22 +61,17 @@ export function ScreenHeader({ title, subtitle, floating = false, right, style }
         <ChevronLeft size={27} color={floating ? '#fff' : textColor} strokeWidth={2.15} />
       </TouchableOpacity>
 
-      <View style={styles.titleGroup}>
-        <ThemedText
-          type="defaultSemiBold"
-          numberOfLines={1}
-          style={[styles.title, { color: floating ? '#fff' : textColor }]}>
-          {title}
-        </ThemedText>
-        {subtitle ? (
-          <ThemedText
-            type="small"
-            numberOfLines={1}
-            style={{ color: floating ? 'rgba(255,255,255,0.76)' : mutedColor }}>
-            {subtitle}
-          </ThemedText>
-        ) : null}
-      </View>
+      {onTitlePress ? (
+        <TouchableOpacity
+          style={styles.titleGroup}
+          onPress={onTitlePress}
+          activeOpacity={1}
+          accessibilityLabel={title}>
+          {titleContent}
+        </TouchableOpacity>
+      ) : (
+        <View style={styles.titleGroup}>{titleContent}</View>
+      )}
 
       <View style={styles.rightSlot}>{right}</View>
     </Animated.View>

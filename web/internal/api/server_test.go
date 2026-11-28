@@ -40,7 +40,7 @@ func TestPublicVersionAndAdminFlow(t *testing.T) {
 	cacheManager := cache.NewManager(t.TempDir(), "https://movie.example.com", 3, time.Minute, githubServer.Client())
 	sessions := auth.NewSessionManager([]byte("01234567890123456789012345678901"), time.Hour, false, "admin", "secret")
 	frontend := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>admin</html>")}}
-	handler := New(releases, cacheManager, stateStore, sessions, fs.FS(frontend)).Handler()
+	handler := New(releases, cacheManager, stateStore, sessions, nil, fs.FS(frontend)).Handler()
 
 	response := perform(handler, http.MethodGet, "/api/app/version", "", nil)
 	if response.Code != http.StatusOK {

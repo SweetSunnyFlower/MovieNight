@@ -1,21 +1,35 @@
+export function resolveCmsBaseUrl(siteUrl: string) {
+  const withoutQuery = siteUrl.trim().split(/[?#]/, 1)[0].replace(/\/+$/, '');
+  if (/\/api(?:\.php)?\/provide\/vod$/i.test(withoutQuery)) {
+    return `${withoutQuery}/`;
+  }
+  return `${withoutQuery}/api.php/provide/vod/`;
+}
+
 export const CMS_ENDPOINTS = {
   search: (siteUrl: string, keyword: string) =>
-    `${siteUrl}/api.php/provide/vod/?ac=detail&wd=${encodeURIComponent(keyword)}`,
+    `${resolveCmsBaseUrl(siteUrl)}?ac=detail&wd=${encodeURIComponent(keyword)}`,
   categories: (siteUrl: string) =>
-    `${siteUrl}/api.php/provide/vod/?ac=list`,
+    `${resolveCmsBaseUrl(siteUrl)}?ac=list`,
   categoryList: (siteUrl: string, typeId: number, page = 1, year?: string) => {
     const params = new URLSearchParams({ ac: 'detail', t: String(typeId), pg: String(page) });
     if (year) params.set('year', year);
-    return `${siteUrl}/api.php/provide/vod/?${params.toString()}`;
+    return `${resolveCmsBaseUrl(siteUrl)}?${params.toString()}`;
   },
   detail: (siteUrl: string, id: number) =>
-    `${siteUrl}/api.php/provide/vod/?ac=detail&ids=${id}`,
+    `${resolveCmsBaseUrl(siteUrl)}?ac=detail&ids=${id}`,
 } as const;
 
 export const DOUBAN_BASE_URL = 'https://movie.douban.com';
 
 export const APP_VERSION_ENDPOINTS = {
   latest: process.env.EXPO_PUBLIC_APP_VERSION_API_URL ?? 'http://10.0.2.2:8080/api/app/version',
+} as const;
+
+export const SITE_SOURCE_ENDPOINTS = {
+  list:
+    process.env.EXPO_PUBLIC_SITE_SOURCES_API_URL ??
+    APP_VERSION_ENDPOINTS.latest.replace(/\/api\/app\/version\/?$/, '/api/site-sources'),
 } as const;
 
 export type DoubanContentType = 'movie' | 'tv';
