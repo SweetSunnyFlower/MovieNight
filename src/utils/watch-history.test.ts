@@ -25,4 +25,17 @@ describe('stableWatchHistoryId', () => {
       episodeUrl: 'file:///downloads/episode.m3u8',
     })).toBe('local::file:///downloads/episode.m3u8');
   });
+
+  it('prefixes hidden-space ids', () => {
+    const input = {
+      siteUrl: 'https://site.example',
+      vodId: 7,
+      sourceIndex: 1,
+      sourceName: '线路 A',
+      episodeName: '第1集',
+      episodeUrl: 'https://cdn.example/1.m3u8',
+    };
+    expect(stableWatchHistoryId({ ...input, space: 'hidden' }))
+      .toBe(`hidden::${stableWatchHistoryId(input)}`);
+  });
 });

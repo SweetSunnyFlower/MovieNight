@@ -1,7 +1,8 @@
 import { getAllIptvSources, setActiveIptvSource as dbSetActiveIptvSource } from '@/services/database';
 import type { IptvSource } from '@/models/iptv';
 import { useSQLiteContext } from 'expo-sqlite';
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useSpace } from '@/context/space-context';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 interface IptvContextValue {
   isHydrating: boolean;
@@ -21,23 +22,29 @@ const IptvContext = createContext<IptvContextValue>({
 
 export function IptvProvider({ children }: { children: React.ReactNode }) {
   const db = useSQLiteContext();
+  const { space } = useSpace();
+  const spaceRef = useRef(space);
   const [source, setSource] = useState<IptvSource | null>(null);
   const [sources, setSources] = useState<IptvSource[]>([]);
   const [isHydrating, setIsHydrating] = useState(true);
 
   const refreshSources = useCallback(async () => {
-    const allSources = await getAllIptvSources(db);
+    const requestSpace = space;
+    const allSources = await getAllIptvSources(db, requestSpace);
+    if (spaceRef.current !== requestSpace) return;
     const mapped: IptvSource[] = allSources.map((item) => ({
       ...item,
       isActive: item.isActive === 1,
     }));
     setSources(mapped);
     setSource(mapped.find((item) => item.isActive) ?? mapped[0] ?? null);
-  }, [db]);
+  }, [db, space]);
 
   useEffect(() => {
     let mounted = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshSources sets state only after awaiting SQLite queries, not synchronously
+    spaceRef.current = space;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset loading state immediately when switching space
+    setIsHydrating(true);
     refreshSources()
       .catch((error) => {
         console.warn('[IPTV] Initial load failed:', error);
@@ -48,14 +55,14 @@ export function IptvProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false;
     };
-  }, [refreshSources]);
+  }, [refreshSources, space]);
 
   const handleSetActiveSource = useCallback(
     async (id: number) => {
-      await dbSetActiveIptvSource(db, id);
+      await dbSetActiveIptvSource(db, id, space);
       await refreshSources();
     },
-    [db, refreshSources]
+    [db, refreshSources, space]
   );
 
   return (

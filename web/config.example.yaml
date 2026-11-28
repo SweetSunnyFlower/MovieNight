@@ -1,0 +1,23 @@
+server:
+  listen: "0.0.0.0:8080"
+  publicBaseURL: "https://movie.example.com"
+
+github:
+  owner: "SweetSunnyFlower"
+  repo: "MovieNight"
+  tokenEnv: "GITHUB_TOKEN"
+
+cache:
+  dir: "./data/cache"
+  releaseTTL: "5m"
+  retentionVersions: 3
+  timeout: "30m"
+
+admin:
+  username: "admin"
+  password: "change-me"
+  sessionSecretEnv: "SESSION_SECRET"
+  sessionTTL: "12h"
+
+state:
+  path: "./data/state.json"

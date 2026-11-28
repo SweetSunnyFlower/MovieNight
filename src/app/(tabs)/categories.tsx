@@ -183,7 +183,12 @@ export default function CategoriesScreen() {
           <Text style={[styles.siteText, { color: palette.text }]}>分类</Text>
         </View>
         <View style={styles.centerContainer}>
-          <ThemedText type="defaultSemiBold" style={{ color: palette.secondaryText }}>请先选择站点</ThemedText>
+          <ThemedText type="defaultSemiBold" style={{ color: palette.secondaryText }}>当前空间暂无资源站</ThemedText>
+          <Pressable
+            style={({ pressed }) => [styles.retryBtn, { backgroundColor: palette.text }, pressed && { opacity: 0.75 }]}
+            onPress={handleSitePress}>
+            <Text style={[styles.retryText, { color: palette.inverseText }]}>去添加</Text>
+          </Pressable>
         </View>
       </View>
     );

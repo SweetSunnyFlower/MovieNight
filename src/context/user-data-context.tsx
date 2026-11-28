@@ -1,5 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useSQLiteContext } from 'expo-sqlite';
+import { useSpace } from '@/context/space-context';
 import {
   clearSearchHistory as dbClearSearchHistory,
   clearWatchHistory as dbClearWatchHistory,
@@ -85,6 +86,8 @@ const UserDataContext = createContext<UserDataContextValue>({
 
 export function UserDataProvider({ children }: { children: React.ReactNode }) {
   const db = useSQLiteContext();
+  const { space } = useSpace();
+  const spaceRef = useRef(space);
   const [favorites, setFavorites] = useState<FavoriteRecord[]>([]);
   const [liveFavorites, setLiveFavorites] = useState<LiveFavoriteRecord[]>([]);
   const [searchHistory, setSearchHistory] = useState<SearchHistoryRecord[]>([]);
@@ -93,23 +96,27 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
   const [isHydrating, setIsHydrating] = useState(true);
 
   const refreshUserData = useCallback(async () => {
+    const requestSpace = space;
     const [fav, liveFav, searches, watches, liveWatches] = await Promise.all([
-      getFavorites(db),
-      getLiveFavorites(db),
-      getSearchHistory(db),
-      getWatchHistory(db),
-      getLiveWatchHistory(db),
+      getFavorites(db, requestSpace),
+      getLiveFavorites(db, requestSpace),
+      getSearchHistory(db, requestSpace),
+      getWatchHistory(db, requestSpace),
+      getLiveWatchHistory(db, requestSpace),
     ]);
+    if (spaceRef.current !== requestSpace) return;
     setFavorites(fav);
     setLiveFavorites(liveFav);
     setSearchHistory(searches);
     setWatchHistory(watches);
     setLiveWatchHistory(liveWatches);
-  }, [db]);
+  }, [db, space]);
 
   useEffect(() => {
     let mounted = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshUserData sets state only after awaiting SQLite queries, not synchronously
+    spaceRef.current = space;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset loading state immediately when switching space
+    setIsHydrating(true);
     refreshUserData()
       .catch((error) => {
         console.warn('[UserData] Initial load failed:', error);
@@ -120,7 +127,7 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false;
     };
-  }, [refreshUserData]);
+  }, [refreshUserData, space]);
 
   const isFavorite = useCallback(
     (siteUrl: string, vodId: number) => favorites.some((item) => item.siteUrl === siteUrl && item.vodId === vodId),
@@ -129,12 +136,12 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
 
   const toggleFavorite = useCallback(async (input: FavoriteInput) => {
     if (isFavorite(input.siteUrl, input.vodId)) {
-      await dbDeleteFavorite(db, input.siteUrl, input.vodId);
+      await dbDeleteFavorite(db, input.siteUrl, input.vodId, space);
     } else {
-      await upsertFavorite(db, input);
+      await upsertFavorite(db, input, space);
     }
     await refreshUserData();
-  }, [db, isFavorite, refreshUserData]);
+  }, [db, isFavorite, refreshUserData, space]);
 
   const isLiveFavorite = useCallback(
     (kind: 'm3u' | 'library', key: string) => liveFavorites.some((item) => (
@@ -149,28 +156,28 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
       input.kind,
       liveFavoriteChannelKey(input.kind, input.channelId, input.channelUrl)
     )) {
-      await dbDeleteLiveFavorite(db, liveFavoriteId(input));
+      await dbDeleteLiveFavorite(db, liveFavoriteId(input, space));
     } else {
-      await upsertLiveFavorite(db, input);
+      await upsertLiveFavorite(db, input, space);
     }
     await refreshUserData();
-  }, [db, isLiveFavorite, refreshUserData]);
+  }, [db, isLiveFavorite, refreshUserData, space]);
 
   const addSearchHistory = useCallback(async (keyword: string, siteUrl: string, siteName: string, resultCount: number) => {
-    await upsertSearchHistory(db, keyword, siteUrl, siteName, resultCount);
+    await upsertSearchHistory(db, keyword, siteUrl, siteName, resultCount, space);
     await refreshUserData();
-  }, [db, refreshUserData]);
+  }, [db, refreshUserData, space]);
 
   const addWatchHistory = useCallback(async (input: WatchHistoryInput) => {
-    const id = await upsertWatchHistory(db, input);
+    const id = await upsertWatchHistory(db, input, space);
     await refreshUserData();
     return id;
-  }, [db, refreshUserData]);
+  }, [db, refreshUserData, space]);
 
   const addLiveWatchHistory = useCallback(async (input: LiveWatchHistoryInput) => {
-    await upsertLiveWatchHistory(db, input);
+    await upsertLiveWatchHistory(db, input, space);
     await refreshUserData();
-  }, [db, refreshUserData]);
+  }, [db, refreshUserData, space]);
 
   const updateWatchHistoryProgress = useCallback(async (
     id: string,
@@ -205,19 +212,19 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
   }, [db, refreshUserData]);
 
   const clearSearchHistory = useCallback(async () => {
-    await dbClearSearchHistory(db);
+    await dbClearSearchHistory(db, space);
     await refreshUserData();
-  }, [db, refreshUserData]);
+  }, [db, refreshUserData, space]);
 
   const clearWatchHistory = useCallback(async () => {
-    await dbClearWatchHistory(db);
+    await dbClearWatchHistory(db, space);
     await refreshUserData();
-  }, [db, refreshUserData]);
+  }, [db, refreshUserData, space]);
 
   const clearLiveWatchHistory = useCallback(async () => {
-    await dbClearLiveWatchHistory(db);
+    await dbClearLiveWatchHistory(db, space);
     await refreshUserData();
-  }, [db, refreshUserData]);
+  }, [db, refreshUserData, space]);
 
   return (
     <UserDataContext.Provider

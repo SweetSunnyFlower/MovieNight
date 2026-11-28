@@ -1,0 +1,379 @@
+package cache
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"movie-night/web/internal/github"
+)
+
+type Status string
+
+const (
+	StatusMissing     Status = "missing"
+	StatusDownloading Status = "downloading"
+	StatusCached      Status = "cached"
+	StatusFailed      Status = "failed"
+)
+
+type State struct {
+	Version    string     `json:"version"`
+	AssetName  string     `json:"assetName"`
+	Status     Status     `json:"status"`
+	Bytes      int64      `json:"bytes"`
+	TotalBytes int64      `json:"totalBytes"`
+	Error      string     `json:"error,omitempty"`
+	LocalURL   string     `json:"localUrl,omitempty"`
+	CachedAt   *time.Time `json:"cachedAt,omitempty"`
+}
+
+type CachedVersion struct {
+	Version   string    `json:"version"`
+	AssetName string    `json:"assetName"`
+	Size      int64     `json:"size"`
+	CachedAt  time.Time `json:"cachedAt"`
+	LocalURL  string    `json:"localUrl"`
+}
+
+type job struct {
+	state State
+}
+
+type Manager struct {
+	dir       string
+	baseURL   string
+	retention int
+	timeout   time.Duration
+	client    *http.Client
+	mu        sync.Mutex
+	jobs      map[string]*job
+}
+
+func NewManager(dir, baseURL string, retention int, timeout time.Duration, client *http.Client) *Manager {
+	if client == nil {
+		client = &http.Client{}
+	}
+	return &Manager{
+		dir:       dir,
+		baseURL:   strings.TrimRight(baseURL, "/"),
+		retention: retention,
+		timeout:   timeout,
+		client:    client,
+		jobs:      make(map[string]*job),
+	}
+}
+
+func (m *Manager) Status(version string, asset github.Asset) State {
+	key := jobKey(version, asset.Name)
+	m.mu.Lock()
+	current, hasJob := m.jobs[key]
+	m.mu.Unlock()
+
+	if valid, info := m.localState(version, asset); valid {
+		return info
+	}
+	if hasJob {
+		return current.state
+	}
+	return State{
+		Version:    version,
+		AssetName:  asset.Name,
+		Status:     StatusMissing,
+		TotalBytes: asset.Size,
+	}
+}
+
+func (m *Manager) Ensure(version string, asset github.Asset, force bool) State {
+	key := jobKey(version, asset.Name)
+	m.mu.Lock()
+	if job, exists := m.jobs[key]; exists {
+		if !force || job.state.Status != StatusFailed {
+			state := job.state
+			m.mu.Unlock()
+			return state
+		}
+		delete(m.jobs, key)
+	}
+	if !force {
+		if state, ok := m.localStateLocked(version, asset); ok {
+			m.mu.Unlock()
+			return state
+		}
+	}
+	newJob := &job{state: State{
+		Version:    version,
+		AssetName:  asset.Name,
+		Status:     StatusDownloading,
+		TotalBytes: asset.Size,
+	}}
+	m.jobs[key] = newJob
+	m.mu.Unlock()
+
+	go m.download(context.Background(), key, version, asset)
+	return newJob.state
+}
+
+func (m *Manager) LocalPath(version, assetName string) (string, bool) {
+	if !safeSegment(version) || !safeSegment(assetName) {
+		return "", false
+	}
+	path := filepath.Join(m.dir, "versions", version, assetName)
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return path, true
+}
+
+func (m *Manager) ListCached() []CachedVersion {
+	root := filepath.Join(m.dir, "versions")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return []CachedVersion{}
+	}
+	result := make([]CachedVersion, 0)
+	for _, entry := range entries {
+		if !entry.IsDir() || !safeSegment(entry.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, entry.Name())
+		metaFiles, _ := filepath.Glob(filepath.Join(dir, "*.meta.json"))
+		for _, metaPath := range metaFiles {
+			var item CachedVersion
+			raw, err := os.ReadFile(metaPath)
+			if err != nil || json.Unmarshal(raw, &item) != nil || item.AssetName == "" {
+				continue
+			}
+			if path, ok := m.LocalPath(item.Version, item.AssetName); ok {
+				if info, statErr := os.Stat(path); statErr == nil && info.Size() == item.Size {
+					result = append(result, item)
+				}
+			}
+		}
+	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].CachedAt.After(result[j].CachedAt)
+	})
+	return result
+}
+
+func (m *Manager) download(ctx context.Context, key, version string, asset github.Asset) {
+	timeoutCtx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+
+	dir := filepath.Join(m.dir, "versions", version)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		m.fail(key, fmt.Errorf("create cache dir: %w", err))
+		return
+	}
+	finalPath := filepath.Join(dir, asset.Name)
+	partPath := finalPath + ".part"
+	file, err := os.Create(partPath)
+	if err != nil {
+		m.fail(key, fmt.Errorf("create partial file: %w", err))
+		return
+	}
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(partPath)
+	}()
+
+	req, err := http.NewRequestWithContext(timeoutCtx, http.MethodGet, asset.URL, nil)
+	if err != nil {
+		m.fail(key, err)
+		return
+	}
+	res, err := m.client.Do(req)
+	if err != nil {
+		m.fail(key, fmt.Errorf("download apk: %w", err))
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		m.fail(key, fmt.Errorf("download apk: HTTP %d", res.StatusCode))
+		return
+	}
+
+	hasher := sha256.New()
+	written, err := io.Copy(io.MultiWriter(file, hasher), &progressReader{
+		reader: res.Body,
+		onRead: func(n int64) { m.progress(key, n) },
+	})
+	if err != nil {
+		m.fail(key, fmt.Errorf("write apk: %w", err))
+		return
+	}
+	if err := file.Sync(); err != nil {
+		m.fail(key, fmt.Errorf("sync apk: %w", err))
+		return
+	}
+	if err := file.Close(); err != nil {
+		m.fail(key, fmt.Errorf("close apk: %w", err))
+		return
+	}
+	if asset.Size > 0 && written != asset.Size {
+		m.fail(key, fmt.Errorf("apk size mismatch: got %d want %d", written, asset.Size))
+		return
+	}
+	sum := hex.EncodeToString(hasher.Sum(nil))
+	if asset.Digest != "" && !strings.EqualFold(asset.Digest, "sha256:"+sum) {
+		m.fail(key, fmt.Errorf("apk digest mismatch"))
+		return
+	}
+	if err := os.Rename(partPath, finalPath); err != nil {
+		m.fail(key, fmt.Errorf("finalize apk: %w", err))
+		return
+	}
+	now := time.Now().UTC()
+	meta := CachedVersion{
+		Version:   version,
+		AssetName: asset.Name,
+		Size:      written,
+		CachedAt:  now,
+		LocalURL:  m.localURL(version, asset.Name),
+	}
+	raw, _ := json.MarshalIndent(meta, "", "  ")
+	_ = os.WriteFile(finalPath+".meta.json", raw, 0o600)
+
+	m.mu.Lock()
+	m.jobs[key] = &job{state: State{
+		Version:    version,
+		AssetName:  asset.Name,
+		Status:     StatusCached,
+		Bytes:      written,
+		TotalBytes: written,
+		LocalURL:   meta.LocalURL,
+		CachedAt:   &now,
+	}}
+	m.mu.Unlock()
+	m.prune()
+}
+
+func (m *Manager) progress(key string, delta int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if job, ok := m.jobs[key]; ok {
+		job.state.Bytes += delta
+	}
+}
+
+func (m *Manager) fail(key string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if job, ok := m.jobs[key]; ok {
+		job.state.Status = StatusFailed
+		job.state.Error = err.Error()
+	}
+}
+
+func (m *Manager) localState(version string, asset github.Asset) (bool, State) {
+	path, ok := m.LocalPath(version, asset.Name)
+	if !ok {
+		return false, State{}
+	}
+	info, err := os.Stat(path)
+	if err != nil || (asset.Size > 0 && info.Size() != asset.Size) {
+		return false, State{}
+	}
+	meta := CachedVersion{Version: version, AssetName: asset.Name, Size: info.Size(), CachedAt: info.ModTime()}
+	if raw, err := os.ReadFile(path + ".meta.json"); err == nil {
+		_ = json.Unmarshal(raw, &meta)
+	}
+	meta.LocalURL = m.localURL(version, asset.Name)
+	return true, State{
+		Version:    version,
+		AssetName:  asset.Name,
+		Status:     StatusCached,
+		Bytes:      info.Size(),
+		TotalBytes: info.Size(),
+		LocalURL:   meta.LocalURL,
+		CachedAt:   &meta.CachedAt,
+	}
+}
+
+func (m *Manager) localStateLocked(version string, asset github.Asset) (State, bool) {
+	path, ok := m.LocalPath(version, asset.Name)
+	if !ok {
+		return State{}, false
+	}
+	info, err := os.Stat(path)
+	if err != nil || (asset.Size > 0 && info.Size() != asset.Size) {
+		return State{}, false
+	}
+	return State{
+		Version:    version,
+		AssetName:  asset.Name,
+		Status:     StatusCached,
+		Bytes:      info.Size(),
+		TotalBytes: info.Size(),
+		LocalURL:   m.localURL(version, asset.Name),
+		CachedAt:   ptrTime(info.ModTime()),
+	}, true
+}
+
+func ptrTime(value time.Time) *time.Time {
+	return &value
+}
+
+func (m *Manager) localURL(version, assetName string) string {
+	return fmt.Sprintf("%s/downloads/%s/%s", m.baseURL, url.PathEscape(version), url.PathEscape(assetName))
+}
+
+func (m *Manager) prune() {
+	root := filepath.Join(m.dir, "versions")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	type versionDir struct {
+		name string
+		mod  time.Time
+	}
+	dirs := make([]versionDir, 0)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		info, statErr := entry.Info()
+		if statErr == nil {
+			dirs = append(dirs, versionDir{name: entry.Name(), mod: info.ModTime()})
+		}
+	}
+	sort.Slice(dirs, func(i, j int) bool { return dirs[i].mod.After(dirs[j].mod) })
+	for index := m.retention; index < len(dirs); index++ {
+		_ = os.RemoveAll(filepath.Join(root, dirs[index].name))
+	}
+}
+
+type progressReader struct {
+	reader io.Reader
+	onRead func(int64)
+}
+
+func (p *progressReader) Read(buf []byte) (int, error) {
+	n, err := p.reader.Read(buf)
+	if n > 0 {
+		p.onRead(int64(n))
+	}
+	return n, err
+}
+
+func jobKey(version, assetName string) string {
+	return version + "/" + assetName
+}
+
+func safeSegment(value string) bool {
+	return value != "" && value != "." && value != ".." && !strings.ContainsAny(value, `/\`)
+}

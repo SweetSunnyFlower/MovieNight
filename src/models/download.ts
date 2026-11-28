@@ -1,9 +1,12 @@
+import type { AppSpace } from '@/models/space';
+
 export type DownloadState = 'idle' | 'active' | 'recovering' | 'paused' | 'completed' | 'error';
 export type DownloadType = 'file' | 'hls';
 export type DownloadRequestedState = 'running' | 'paused' | 'cancelled';
 
 export interface DownloadRecord {
   id: string;
+  space: AppSpace;
   vodName: string;
   episodeName: string;
   url: string;

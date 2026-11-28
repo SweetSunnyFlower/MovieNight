@@ -1,6 +1,7 @@
 import { useAppDialog } from '@/context/app-dialog-context';
+import { useSpace } from '@/context/space-context';
 import type { DownloadRecord } from '@/models/download';
-import { getAllDownloads, getDownloadById } from '@/services/database';
+import { getAllDownloads, getAllDownloadsAcrossSpaces, getDownloadById } from '@/services/database';
 import {
   cancelDownloadRecord,
   isDownloadSupported,
@@ -40,29 +41,33 @@ const DownloadContext = createContext<DownloadContextValue>({
 export function DownloadProvider({ children }: { children: React.ReactNode }) {
   const db = useSQLiteContext();
   const dialog = useAppDialog();
+  const { space } = useSpace();
   const [downloads, setDownloads] = useState<DownloadRecord[]>([]);
   const [isHydrating, setIsHydrating] = useState(true);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appStateRef = useRef<string | null>(Platform.OS === 'web' ? 'active' : AppState.currentState);
+  const spaceRef = useRef(space);
   const refreshInFlight = useRef(false);
   const resumeInFlight = useRef(false);
 
   const upsertDownload = useCallback((record: DownloadRecord | null) => {
-    if (!record) return;
+    if (!record || record.space !== space) return;
     setDownloads((prev) => {
       const exists = prev.some((item) => item.id === record.id);
       if (!exists) return [record, ...prev];
       return prev.map((item) => (item.id === record.id ? record : item));
     });
-  }, []);
+  }, [space]);
 
   const refreshDownloads = useCallback(async () => {
     if (refreshInFlight.current) return;
+    const requestSpace = space;
     refreshInFlight.current = true;
     try {
-      const all = await getAllDownloads(db);
+      const all = await getAllDownloads(db, requestSpace);
+      if (spaceRef.current !== requestSpace) return;
       setDownloads(all);
     } catch (error) {
       // SQLite 在前后台切换时可能短暂 busy。这里保留旧列表，避免因为一次刷新失败
@@ -71,7 +76,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
     } finally {
       refreshInFlight.current = false;
     }
-  }, [db]);
+  }, [db, space]);
 
   const scheduleRefresh = useCallback(() => {
     if (refreshTimer.current) clearTimeout(refreshTimer.current);
@@ -99,6 +104,15 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
     };
     schedule();
   }, [clearPollTimer, refreshDownloads]);
+
+  useEffect(() => {
+    spaceRef.current = space;
+    refreshInFlight.current = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- clear the previous space's downloads immediately
+    setDownloads([]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset loading state immediately when switching space
+    setIsHydrating(true);
+  }, [space]);
 
   useEffect(() => {
     let mounted = true;
@@ -144,8 +158,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
     if (Platform.OS === 'web' || resumeInFlight.current) return;
     resumeInFlight.current = true;
     try {
-      const all = await getAllDownloads(db);
-      setDownloads(all);
+      const all = await getAllDownloadsAcrossSpaces(db);
       const runnable = all.filter((record) => (
         record.requestedState === 'running' &&
         record.state !== 'completed' &&
@@ -215,7 +228,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
 
       try {
         void ensureDownloadNotificationPermissionsAsync({ request: true });
-        const record = await startDownloadRecord(db, vodName, episodeName, url, options);
+        const record = await startDownloadRecord(db, vodName, episodeName, url, { ...options, space });
         upsertDownload(record);
         void dialog.alert(
           '已加入下载',
@@ -226,7 +239,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
         void dialog.alert('无法下载', String(error));
       }
     },
-    [db, dialog, handleRecordChanged, upsertDownload]
+    [db, dialog, handleRecordChanged, space, upsertDownload]
   );
 
   const pauseDownload = useCallback((id: string) => {
