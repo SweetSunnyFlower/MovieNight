@@ -47,3 +47,6 @@ example
 # Android native project is checked in; keep local/build/signing artifacts ignored.
 /android/app/*.keystore
 !/android/app/debug.keystore
+
+# Local brainstorming mockups
+/.superpowers/
