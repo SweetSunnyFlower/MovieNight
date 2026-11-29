@@ -979,7 +979,7 @@ export default function PlayerScreen() {
         onTouchStart={showControlsTemporarily}>
         <VideoView
           player={player}
-          nativeControls={controlsVisible && !stateOverlayVisible}
+          nativeControls={!stateOverlayVisible}
           buttonOptions={{ showPrevious: false, showNext: false }}
           allowsPictureInPicture={true}
           startsPictureInPictureAutomatically={true}
@@ -1002,14 +1002,6 @@ export default function PlayerScreen() {
               <ThemedText type="smallBold" style={styles.videoMessage}>重试</ThemedText>
             </Pressable>
           </View>
-        ) : null}
-        {!controlsVisible && !stateOverlayVisible ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="显示播放控件"
-            style={[StyleSheet.absoluteFill, styles.videoTapOverlay]}
-            onPress={showControlsTemporarily}
-          />
         ) : null}
         <Animated.View
           style={[styles.videoOverlay, { opacity: controlsOpacity }]}
@@ -1146,9 +1138,6 @@ const styles = StyleSheet.create({
   },
   video: {
     width: SCREEN_WIDTH,
-  },
-  videoTapOverlay: {
-    zIndex: 1,
   },
   videoOverlay: {
     position: 'absolute',
