@@ -1,4 +1,4 @@
-import { EpisodeList, EPISODE_LIST_LAYOUT } from '@/components/movie/episode-list';
+import { EpisodeList } from '@/components/movie/episode-list';
 import { SkeletonBlock, SkeletonGroup } from '@/components/skeletons/skeleton';
 import { VodInfoSection } from '@/components/movie/vod-info-section';
 import { ThemedText } from '@/components/themed-text';
@@ -34,9 +34,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useVideoPlayer, VideoView, type VideoPlayer, type VideoSource } from 'expo-video';
-import { ChevronLeft, ChevronRight, Download, Heart } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, Download, Heart, ListVideo, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Dimensions, Easing, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Animated, AppState, Dimensions, Easing, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 function firstParam(value?: string | string[]) {
@@ -183,19 +183,6 @@ function PlayerInfoSkeleton() {
           </View>
         </View>
       </View>
-      <View style={styles.skeletonEpisodeSection}>
-        <View style={styles.skeletonEpisodeHeader}>
-          <SkeletonBlock style={styles.skeletonEpisodeTitle} />
-          <SkeletonBlock style={styles.skeletonEpisodeMeta} />
-        </View>
-        <View style={styles.skeletonEpisodeGrid}>
-          {Array.from({ length: 9 }, (_, index) => (
-            <View key={`player-info-skeleton-${index}`} style={styles.skeletonEpisodeCell}>
-              <SkeletonBlock style={styles.skeletonEpisode} />
-            </View>
-          ))}
-        </View>
-      </View>
     </SkeletonGroup>
   );
 }
@@ -301,6 +288,7 @@ export default function PlayerScreen() {
   const [autoPlayEnabled, setAutoPlayEnabled] = useState(true);
   const [autoNextEpisodeEnabled, setAutoNextEpisodeEnabled] = useState(true);
   const [recordProgressEnabled, setRecordProgressEnabled] = useState(true);
+  const [showEpisodeDrawer, setShowEpisodeDrawer] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   const player = useVideoPlayer(null as VideoSource, () => { });
@@ -871,6 +859,11 @@ export default function PlayerScreen() {
     });
   }, [coordinator, detail, detailUrl, fallbackTitle, flushPlaybackProgress, player, rawUrl, router, saveVideoHeight, siteUrl, vodId, vodNameParam]);
 
+  const handleDrawerPlayEpisode = useCallback((episode: Episode) => {
+    setShowEpisodeDrawer(false);
+    void handlePlayEpisode(episode);
+  }, [handlePlayEpisode]);
+
   useEffect(() => {
     const subscription = player.addListener('playToEnd', () => {
       void (async () => {
@@ -1061,6 +1054,17 @@ export default function PlayerScreen() {
           <ThemedText type="smallBold" themeColor="text">上一集</ThemedText>
         </Pressable>
 
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="打开选集"
+          style={[styles.episodePickerButton, episodes.length === 0 && styles.episodeNavButtonDisabled]}
+          onPress={() => setShowEpisodeDrawer(true)}
+          disabled={episodes.length === 0}
+          hitSlop={8}>
+          <ListVideo size={17} color={colors.text} strokeWidth={1.8} />
+          <ThemedText type="smallBold" themeColor="text">选集</ThemedText>
+        </Pressable>
+
         <View style={styles.resizeHandleWrap} {...resizePanResponder.panHandlers}>
           <View style={[styles.resizeHandleBar, { backgroundColor: colors.text }]} />
         </View>
@@ -1077,6 +1081,49 @@ export default function PlayerScreen() {
           <ChevronRight size={18} color={colors.text} />
         </Pressable>
       </View>
+
+      <Modal
+        transparent
+        visible={showEpisodeDrawer}
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={() => setShowEpisodeDrawer(false)}>
+        <View style={styles.drawerRoot}>
+          <Pressable style={styles.drawerBackdrop} onPress={() => setShowEpisodeDrawer(false)} />
+          <View style={[styles.drawerSheet, { backgroundColor: colors.backgroundElement }]}>
+            <View style={[styles.drawerHeader, { borderBottomColor: colors.textSecondary }]}>
+              <View>
+                <ThemedText type="subtitle" themeColor="text">选集</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {episodes.length} 集 · 当前 {activeEpisode?.name ?? episodeName ?? '未知'}
+                </ThemedText>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="关闭选集"
+                style={styles.drawerCloseButton}
+                onPress={() => setShowEpisodeDrawer(false)}
+                hitSlop={8}>
+                <X size={20} color={colors.text} strokeWidth={1.8} />
+              </Pressable>
+            </View>
+            <ScrollView
+              style={styles.drawerScroll}
+              contentContainerStyle={styles.drawerContent}
+              showsVerticalScrollIndicator={false}
+              nestedScrollEnabled>
+              <EpisodeList
+                episodes={episodes}
+                vodName={detail?.vod_name ?? vodNameParam ?? fallbackTitle}
+                activeEpisode={activeEpisode}
+                onPlay={handleDrawerPlayEpisode}
+                onDownload={handleDownloadEpisode}
+                downloadOptions={{ siteUrl, detailUrl }}
+              />
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       <ScrollView contentContainerStyle={styles.scrollContent} style={styles.contentScroll}>
         {shouldShowDiagnostic ? (
@@ -1104,16 +1151,6 @@ export default function PlayerScreen() {
             right={playerTitleActions}
           />
         )}
-        {episodes.length > 0 ? (
-          <EpisodeList
-            episodes={episodes}
-            vodName={detail?.vod_name ?? vodNameParam ?? fallbackTitle}
-            activeEpisode={activeEpisode}
-            onPlay={handlePlayEpisode}
-            onDownload={handleDownloadEpisode}
-          />
-        ) : null}
-
       </ScrollView>
     </ThemedView>
   );
@@ -1128,6 +1165,45 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: Spacing.six,
+  },
+  drawerRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  drawerBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0,0,0,0.56)',
+  },
+  drawerSheet: {
+    maxHeight: '78%',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    overflow: 'hidden',
+  },
+  drawerHeader: {
+    minHeight: 66,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  drawerCloseButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawerScroll: {
+    flexGrow: 0,
+  },
+  drawerContent: {
+    paddingBottom: 24,
   },
   videoShell: {
     width: '100%',
@@ -1203,6 +1279,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  episodePickerButton: {
+    minWidth: 70,
+    minHeight: 34,
+    borderRadius: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.half,
   },
   episodeNavButton: {
     minWidth: 86,
@@ -1318,39 +1403,5 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 12,
     opacity: 0.64,
-  },
-  skeletonEpisodeSection: {
-    marginTop: EPISODE_LIST_LAYOUT.marginTop,
-    gap: EPISODE_LIST_LAYOUT.sectionGap,
-  },
-  skeletonEpisodeHeader: {
-    paddingHorizontal: EPISODE_LIST_LAYOUT.horizontalPadding,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  skeletonEpisodeTitle: {
-    width: 72,
-    height: 22,
-  },
-  skeletonEpisodeMeta: {
-    width: 104,
-    height: 16,
-  },
-  skeletonEpisodeGrid: {
-    paddingHorizontal: EPISODE_LIST_LAYOUT.horizontalPadding,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    rowGap: EPISODE_LIST_LAYOUT.gap,
-    columnGap: EPISODE_LIST_LAYOUT.gap,
-  },
-  skeletonEpisodeCell: {
-    width: EPISODE_LIST_LAYOUT.itemWidth,
-  },
-  skeletonEpisode: {
-    width: '100%',
-    height: EPISODE_LIST_LAYOUT.buttonHeight,
-    opacity: 0.72,
   },
 });

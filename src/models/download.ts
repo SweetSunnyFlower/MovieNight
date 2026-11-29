@@ -1,6 +1,6 @@
 import type { AppSpace } from '@/models/space';
 
-export type DownloadState = 'idle' | 'active' | 'recovering' | 'paused' | 'completed' | 'error';
+export type DownloadState = 'idle' | 'queued' | 'active' | 'recovering' | 'paused' | 'completed' | 'error';
 export type DownloadType = 'file' | 'hls';
 export type DownloadRequestedState = 'running' | 'paused' | 'cancelled';
 
@@ -26,6 +26,7 @@ export interface DownloadRecord {
   leaseUntil: number;
   lastError: string;
   retryCount: number;
+  queueOrder: number;
   createdAt: number;
   updatedAt: number;
 }

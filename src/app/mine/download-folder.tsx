@@ -8,8 +8,8 @@ import type { DownloadRecord } from '@/models/download';
 import { downloadFolderKey } from '@/utils/media-groups';
 import { FlashList } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Trash2 } from 'lucide-react-native';
-import { useCallback, useMemo } from 'react';
+import { Pause, Play, Trash2 } from 'lucide-react-native';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 function firstParam(value?: string | string[]) {
@@ -34,6 +34,7 @@ export default function DownloadFolderScreen() {
   const folderDownloads = useMemo(() => {
     return downloads.filter((item) => downloadFolderKey(item) === folderKey);
   }, [downloads, folderKey]);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const handlePlay = useCallback((record: DownloadRecord) => {
     router.push({
@@ -47,6 +48,33 @@ export default function DownloadFolderScreen() {
     });
   }, [router]);
 
+  const runBatch = useCallback(async (
+    records: DownloadRecord[],
+    action: (id: string) => Promise<void>
+  ) => {
+    if (batchBusy || records.length === 0) return;
+    setBatchBusy(true);
+    try {
+      for (const record of records) await action(record.id);
+    } finally {
+      setBatchBusy(false);
+    }
+  }, [batchBusy]);
+
+  const handlePauseAll = useCallback(() => {
+    void runBatch(
+      folderDownloads.filter((item) => item.state === 'queued' || item.state === 'active' || item.state === 'recovering' || item.state === 'idle'),
+      pauseDownload
+    );
+  }, [folderDownloads, pauseDownload, runBatch]);
+
+  const handleResumeAll = useCallback(() => {
+    void runBatch(
+      folderDownloads.filter((item) => item.state === 'paused' || item.state === 'error'),
+      resumeDownload
+    );
+  }, [folderDownloads, resumeDownload, runBatch]);
+
   const handleClear = useCallback(() => {
     if (folderDownloads.length === 0) return;
     void dialog.confirm({
@@ -55,8 +83,8 @@ export default function DownloadFolderScreen() {
       confirmText: '清空',
       cancelText: '取消',
       destructive: true,
-      onConfirm: () => {
-        void Promise.all(folderDownloads.map((item) => cancelDownload(item.id)));
+      onConfirm: async () => {
+        for (const item of folderDownloads) await cancelDownload(item.id);
       },
     });
   }, [cancelDownload, dialog, folderDownloads, title]);
@@ -77,9 +105,25 @@ export default function DownloadFolderScreen() {
         title={title}
         subtitle={isHydrating ? undefined : `${folderDownloads.length} 集下载`}
         right={!isHydrating && folderDownloads.length > 0 ? (
-          <Pressable onPress={handleClear} hitSlop={10}>
-            <Trash2 size={18} color={palette.secondaryText} strokeWidth={1.8} />
-          </Pressable>
+          <View style={styles.headerActions}>
+            <Pressable
+              style={[styles.headerAction, batchBusy && styles.disabled]}
+              onPress={handlePauseAll}
+              disabled={batchBusy || !folderDownloads.some((item) => item.state === 'queued' || item.state === 'active' || item.state === 'recovering' || item.state === 'idle')}
+              hitSlop={8}>
+              <Pause size={16} color={palette.secondaryText} strokeWidth={1.8} />
+            </Pressable>
+            <Pressable
+              style={[styles.headerAction, batchBusy && styles.disabled]}
+              onPress={handleResumeAll}
+              disabled={batchBusy || !folderDownloads.some((item) => item.state === 'paused' || item.state === 'error')}
+              hitSlop={8}>
+              <Play size={16} color={palette.secondaryText} strokeWidth={1.8} />
+            </Pressable>
+            <Pressable onPress={handleClear} hitSlop={8}>
+              <Trash2 size={17} color={palette.secondaryText} strokeWidth={1.8} />
+            </Pressable>
+          </View>
         ) : null}
       />
       {isHydrating ? (
@@ -105,6 +149,20 @@ export default function DownloadFolderScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  headerAction: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  disabled: {
+    opacity: 0.35,
   },
   listContent: {
     paddingBottom: 136,

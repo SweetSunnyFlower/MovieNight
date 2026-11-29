@@ -12,6 +12,7 @@ export function DownloadFolderItem({ group, onPress }: DownloadFolderItemProps) 
   const palette = useScreenPalette();
   const statusText = [
     group.activeCount ? `下载中 ${group.activeCount}` : '',
+    group.queuedCount ? `排队中 ${group.queuedCount}` : '',
     group.completedCount ? `已完成 ${group.completedCount}` : '',
     group.pausedCount ? `已暂停 ${group.pausedCount}` : '',
     group.errorCount ? `失败 ${group.errorCount}` : '',

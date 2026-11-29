@@ -1,9 +1,13 @@
+import { ContinueWatchingSection } from '@/components/movie/continue-watching-section';
 import { ListSkeleton } from '@/components/skeletons/page-skeletons';
 import { useDownloads } from '@/context/download-context';
 import { useUserData } from '@/context/user-data-context';
 import { useScreenPalette, type ScreenPalette } from '@/hooks/use-theme';
+import type { WatchHistoryRecord } from '@/models/user-data';
+import { getContinueWatchingRecords } from '@/utils/watch-history';
 import { useRouter } from 'expo-router';
 import { BarChart3, ChevronRight, Clock, Download, Heart, Search, Settings, type LucideIcon } from 'lucide-react-native';
+import { useCallback, useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,24 +25,52 @@ export default function MyScreen() {
     isHydrating: userDataHydrating,
   } = useUserData();
   const isHydrating = downloadsHydrating || userDataHydrating;
+  const continueWatching = useMemo(() => getContinueWatchingRecords(watchHistory), [watchHistory]);
+
+  const handleContinueWatchingPress = useCallback((record: WatchHistoryRecord) => {
+    router.push({
+      pathname: '/player',
+      params: {
+        url: record.episodeUrl,
+        title: `${record.vodName}${record.episodeName ? ` - ${record.episodeName}` : ''}`,
+        vodId: record.vodId ? String(record.vodId) : '',
+        siteUrl: record.siteUrl,
+        detailUrl: record.detailUrl,
+        episodeName: record.episodeName,
+        vodName: record.vodName,
+        sourceName: record.sourceName,
+        sourceIndex: record.sourceIndex === null ? undefined : String(record.sourceIndex),
+      },
+    });
+  }, [router]);
 
   return (
     <View style={[styles.container, { backgroundColor: palette.background }]}>
       <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 16 }]}>
-        <View style={styles.headerTop}>
-          <Text style={[styles.title, { color: palette.text }]}>我的</Text>
-          <Pressable onPress={() => router.push('/mine/settings')} hitSlop={10}>
-            <Settings size={21} color={palette.text} strokeWidth={1.8} />
-          </Pressable>
+        <View style={styles.pageSection}>
+          <View style={styles.headerTop}>
+            <Text style={[styles.title, { color: palette.text }]}>我的</Text>
+            <Pressable onPress={() => router.push('/mine/settings')} hitSlop={10}>
+              <Settings size={21} color={palette.text} strokeWidth={1.8} />
+            </Pressable>
+          </View>
+          <Text style={[styles.subtitle, { color: palette.secondaryText }]}>收藏、历史记录和下载内容都在这里</Text>
         </View>
-        <Text style={[styles.subtitle, { color: palette.secondaryText }]}>收藏、历史记录和下载内容都在这里</Text>
+
+        {!isHydrating && continueWatching.length > 0 ? (
+          <ContinueWatchingSection
+            records={continueWatching}
+            palette={palette}
+            onPress={handleContinueWatchingPress}
+          />
+        ) : null}
 
         {isHydrating ? (
-          <View style={[styles.menuList, { borderColor: palette.border }]}>
+          <View style={[styles.menuList, styles.pageSection, { borderColor: palette.border }]}>
             <ListSkeleton rows={4} variant="menu" />
           </View>
         ) : (
-          <View style={[styles.menuList, { borderColor: palette.border }]}>
+          <View style={[styles.menuList, styles.pageSection, { borderColor: palette.border }]}>
             <MenuItem
               title="我的收藏"
               subtitle="已收藏的影视"
@@ -128,8 +160,10 @@ function MenuItem({
 const styles = StyleSheet.create({
   container: { flex: 1 },
   scrollContent: {
-    paddingHorizontal: 16,
     paddingBottom: 136,
+  },
+  pageSection: {
+    paddingHorizontal: 16,
   },
   headerTop: {
     flexDirection: 'row',

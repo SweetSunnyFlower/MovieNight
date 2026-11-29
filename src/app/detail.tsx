@@ -207,7 +207,13 @@ export default function DetailScreen() {
 
         <VodInfoSection detail={detail} />
 
-        <EpisodeList episodes={episodes} vodName={detail.vod_name} onPlay={handlePlay} onDownload={handleDownload} />
+        <EpisodeList
+          episodes={episodes}
+          vodName={detail.vod_name}
+          onPlay={handlePlay}
+          onDownload={handleDownload}
+          downloadOptions={{ siteUrl: effectiveSiteUrl, detailUrl: effectiveDetailUrl }}
+        />
       </Animated.ScrollView>
     </View>
   );

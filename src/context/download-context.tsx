@@ -1,16 +1,17 @@
 import { useAppDialog } from '@/context/app-dialog-context';
 import { useSpace } from '@/context/space-context';
 import type { DownloadRecord } from '@/models/download';
-import { getAllDownloads, getAllDownloadsAcrossSpaces, getDownloadById } from '@/services/database';
+import { getAllDownloads, getDownloadById } from '@/services/database';
 import {
   cancelDownloadRecord,
   isDownloadSupported,
   looksLikePlayerPage,
   isHlsUrl,
   pauseDownloadRecord,
+  queueDownloadForResume,
   resumeDownloadRecord,
+  scheduleQueuedDownloads,
   startDownloadRecord,
-  startOrResumeForegroundDownload,
   suspendForegroundDownloadsForAppState,
   type StartDownloadOptions,
 } from '@/services/download-service';
@@ -20,12 +21,22 @@ import { useSQLiteContext } from 'expo-sqlite';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 
+type BatchDownloadEpisode = { episodeName: string; url: string; sourceName?: string };
+
 interface DownloadContextValue {
   isHydrating: boolean;
   downloads: DownloadRecord[];
   startDownload: (vodName: string, episodeName: string, url: string, options?: StartDownloadOptions) => Promise<void>;
-  pauseDownload: (id: string) => void;
-  resumeDownload: (id: string) => void;
+  startDownloadBatch: (
+    vodName: string,
+    episodes: BatchDownloadEpisode[],
+    options?: StartDownloadOptions
+  ) => Promise<{ accepted: number; skipped: number }>;
+  pauseDownload: (id: string) => Promise<void>;
+  resumeDownload: (id: string) => Promise<void>;
+  pauseAllDownloads: () => Promise<void>;
+  resumeAllDownloads: () => Promise<void>;
+  clearCompletedDownloads: () => Promise<void>;
   cancelDownload: (id: string) => Promise<void>;
 }
 
@@ -33,8 +44,12 @@ const DownloadContext = createContext<DownloadContextValue>({
   isHydrating: true,
   downloads: [],
   startDownload: async () => {},
-  pauseDownload: () => {},
-  resumeDownload: () => {},
+  startDownloadBatch: async () => ({ accepted: 0, skipped: 0 }),
+  pauseDownload: async () => {},
+  resumeDownload: async () => {},
+  pauseAllDownloads: async () => {},
+  resumeAllDownloads: async () => {},
+  clearCompletedDownloads: async () => {},
   cancelDownload: async () => {},
 });
 
@@ -94,24 +109,11 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const schedulePollRefresh = useCallback(() => {
-    const schedule = () => {
-      if (Platform.OS === 'web' || appStateRef.current !== 'active') return;
-      clearPollTimer();
-      pollTimer.current = setTimeout(() => {
-        pollTimer.current = null;
-        void refreshDownloads().finally(schedule);
-      }, 5000);
-    };
-    schedule();
-  }, [clearPollTimer, refreshDownloads]);
-
   useEffect(() => {
     spaceRef.current = space;
     refreshInFlight.current = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- clear the previous space's downloads immediately
     setDownloads([]);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset loading state immediately when switching space
     setIsHydrating(true);
   }, [space]);
 
@@ -134,12 +136,6 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (Platform.OS === 'web') return;
-    schedulePollRefresh();
-    return clearPollTimer;
-  }, [clearPollTimer, schedulePollRefresh]);
-
-  useEffect(() => {
     return () => {
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
       if (pollTimer.current) clearTimeout(pollTimer.current);
@@ -159,27 +155,39 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
     if (Platform.OS === 'web' || resumeInFlight.current) return;
     resumeInFlight.current = true;
     try {
-      const all = await getAllDownloadsAcrossSpaces(db);
-      const runnable = all.filter((record) => (
-        record.requestedState === 'running' &&
-        record.state !== 'completed' &&
-        record.state !== 'error'
-      ));
-
-      // 回前台时不要一次性并发恢复所有任务：网络请求、文件系统和 SQLite 写入会同时
-      // 抢 JS 线程，正是 release 包“按钮点不动”的高风险场景。串行恢复更慢一点，
-      // 但能让 UI 先恢复响应，后续进度通过 listener/轮询自然同步。
-      for (const record of runnable) {
-        try {
-          await startOrResumeForegroundDownload(db, record, handleRecordChanged);
-        } catch (error) {
-          console.warn('[Download] Resume foreground download failed:', record.id, error);
-        }
-      }
+      await scheduleQueuedDownloads(db, handleRecordChanged);
     } finally {
       resumeInFlight.current = false;
     }
   }, [db, handleRecordChanged]);
+
+  const schedulePollRefresh = useCallback(() => {
+    const schedule = () => {
+      if (Platform.OS === 'web' || appStateRef.current !== 'active') return;
+      clearPollTimer();
+      pollTimer.current = setTimeout(() => {
+        pollTimer.current = null;
+        void refreshDownloads()
+          .then(() => scheduleQueuedDownloads(db, handleRecordChanged))
+          .finally(schedule);
+      }, 5000);
+    };
+    schedule();
+  }, [clearPollTimer, db, handleRecordChanged, refreshDownloads]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    schedulePollRefresh();
+    return clearPollTimer;
+  }, [clearPollTimer, schedulePollRefresh]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || appStateRef.current !== 'active') return;
+    const timer = setTimeout(() => {
+      void resumeForegroundDownloads();
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [resumeForegroundDownloads]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -233,34 +241,140 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
         void ensureDownloadNotificationPermissionsAsync({ request: true });
         const record = await startDownloadRecord(db, vodName, episodeName, url, { ...options, space });
         upsertDownload(record);
+        await scheduleQueuedDownloads(db, handleRecordChanged);
+        const latest = await getDownloadById(db, record.id);
+        if (latest) upsertDownload(latest);
         void dialog.alert(
-          '已加入下载',
-          record.downloadType === 'hls' ? '正在缓存 m3u8 分片，可在下载页查看进度。后台会在系统允许时继续缓存。' : '正在下载视频文件，可在下载页查看进度。后台会尝试自动恢复。'
+          latest?.state === 'queued' ? '已加入队列' : '已加入下载',
+          latest?.state === 'queued'
+            ? '当前已有 5 集任务在下载，这一集会按顺序等待，可在下载页查看队列。'
+            : record.downloadType === 'hls'
+              ? '正在缓存 m3u8 分片，可在下载页查看进度。后台会在系统允许时继续缓存。'
+              : '正在下载视频文件，可在下载页查看进度。后台会尝试自动恢复。'
         );
-        void startOrResumeForegroundDownload(db, record, handleRecordChanged).catch((error: unknown) => {
-          console.warn('[Download] Start foreground download failed:', error);
-          scheduleRefresh();
-        });
       } catch (error) {
         void dialog.alert('无法下载', String(error));
+        scheduleRefresh();
       }
     },
     [db, dialog, handleRecordChanged, scheduleRefresh, space, upsertDownload]
   );
 
-  const pauseDownload = useCallback((id: string) => {
-    void pauseDownloadRecord(db, id, handleRecordChanged).catch((error: unknown) => {
+  const startDownloadBatch = useCallback(
+    async (
+      vodName: string,
+      episodes: BatchDownloadEpisode[],
+      options?: StartDownloadOptions
+    ) => {
+      if (!isDownloadSupported()) {
+        throw new Error('Web 端暂不支持离线下载，请在 iOS 或 Android 使用。');
+      }
+
+      let accepted = 0;
+      let skipped = 0;
+      const knownUrls = new Set(downloads.map((record) => record.url));
+      for (const episode of episodes) {
+        if (looksLikePlayerPage(episode.url) && !isHlsUrl(episode.url)) {
+          skipped += 1;
+          continue;
+        }
+
+        const existing = downloads.find((record) => record.url === episode.url);
+        if (existing) {
+          if (existing.state === 'paused' || existing.state === 'error') {
+            await queueDownloadForResume(db, existing.id, undefined, handleRecordChanged);
+            accepted += 1;
+          } else {
+            skipped += 1;
+          }
+          continue;
+        }
+        if (knownUrls.has(episode.url)) {
+          skipped += 1;
+          continue;
+        }
+
+        try {
+          const record = await startDownloadRecord(
+            db,
+            vodName,
+            episode.episodeName,
+            episode.url,
+            { ...options, sourceName: episode.sourceName ?? options?.sourceName, space }
+          );
+          upsertDownload(record);
+          knownUrls.add(episode.url);
+          accepted += 1;
+        } catch (error) {
+          console.warn('[Download] Add batch download failed:', episode.url, error);
+          skipped += 1;
+        }
+      }
+
+      await scheduleQueuedDownloads(db, handleRecordChanged);
+      void ensureDownloadNotificationPermissionsAsync({ request: true });
+      return { accepted, skipped };
+    },
+    [db, downloads, handleRecordChanged, space, upsertDownload]
+  );
+
+  const pauseDownload = useCallback(async (id: string) => {
+    try {
+      await pauseDownloadRecord(db, id, handleRecordChanged);
+    } catch (error: unknown) {
       console.warn('[Download] Pause failed:', id, error);
       scheduleRefresh();
-    });
+    }
   }, [db, handleRecordChanged, scheduleRefresh]);
 
-  const resumeDownload = useCallback((id: string) => {
-    void resumeDownloadRecord(db, id, handleRecordChanged).catch((error: unknown) => {
+  const resumeDownload = useCallback(async (id: string) => {
+    try {
+      await resumeDownloadRecord(db, id, handleRecordChanged);
+    } catch (error: unknown) {
       console.warn('[Download] Resume failed:', id, error);
       scheduleRefresh();
-    });
+    }
   }, [db, handleRecordChanged, scheduleRefresh]);
+
+  const pauseAllDownloads = useCallback(async () => {
+    const pending = downloads.filter((record) => (
+      record.state === 'queued' || record.state === 'active' || record.state === 'recovering' || record.state === 'idle'
+    ));
+    for (const record of pending) {
+      try {
+        await pauseDownloadRecord(db, record.id, handleRecordChanged);
+      } catch (error) {
+        console.warn('[Download] Batch pause failed:', record.id, error);
+      }
+    }
+    await refreshDownloads();
+  }, [db, downloads, handleRecordChanged, refreshDownloads]);
+
+  const resumeAllDownloads = useCallback(async () => {
+    const pending = downloads.filter((record) => record.state === 'paused' || record.state === 'error');
+    for (const record of pending) {
+      try {
+        await queueDownloadForResume(db, record.id, undefined, handleRecordChanged);
+      } catch (error) {
+        console.warn('[Download] Batch resume failed:', record.id, error);
+      }
+    }
+    await scheduleQueuedDownloads(db, handleRecordChanged);
+    await refreshDownloads();
+  }, [db, downloads, handleRecordChanged, refreshDownloads]);
+
+  const clearCompletedDownloads = useCallback(async () => {
+    const completed = downloads.filter((record) => record.state === 'completed');
+    for (const record of completed) {
+      try {
+        await cancelDownloadRecord(db, record, handleRecordChanged);
+      } catch (error) {
+        console.warn('[Download] Clear completed download failed:', record.id, error);
+      }
+    }
+    setDownloads((prev) => prev.filter((record) => record.state !== 'completed'));
+    await refreshDownloads();
+  }, [db, downloads, handleRecordChanged, refreshDownloads]);
 
   const cancelDownload = useCallback(
     async (id: string) => {
@@ -276,7 +390,18 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <DownloadContext.Provider value={{ isHydrating, downloads, startDownload, pauseDownload, resumeDownload, cancelDownload }}>
+    <DownloadContext.Provider value={{
+      isHydrating,
+      downloads,
+      startDownload,
+      startDownloadBatch,
+      pauseDownload,
+      resumeDownload,
+      pauseAllDownloads,
+      resumeAllDownloads,
+      clearCompletedDownloads,
+      cancelDownload,
+    }}>
       {children}
     </DownloadContext.Provider>
   );

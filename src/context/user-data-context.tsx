@@ -21,6 +21,7 @@ import {
   upsertFavorite,
   upsertSearchHistory,
   upsertWatchHistory,
+  updateFavoriteWatchStatus as dbUpdateFavoriteWatchStatus,
   updateWatchHistoryProgress as dbUpdateWatchHistoryProgress,
 } from '@/services/database';
 import type {
@@ -47,6 +48,7 @@ interface UserDataContextValue {
   isFavorite: (siteUrl: string, vodId: string) => boolean;
   isLiveFavorite: (kind: 'm3u' | 'library', key: string) => boolean;
   toggleFavorite: (input: FavoriteInput) => Promise<void>;
+  updateFavoriteStatus: (siteUrl: string, vodId: string, status: FavoriteRecord['watchStatus']) => Promise<void>;
   toggleLiveFavorite: (input: LiveFavoriteInput) => Promise<void>;
   addSearchHistory: (keyword: string, siteUrl: string, siteName: string, resultCount: number) => Promise<void>;
   addWatchHistory: (input: WatchHistoryInput) => Promise<string>;
@@ -71,6 +73,7 @@ const UserDataContext = createContext<UserDataContextValue>({
   isFavorite: () => false,
   isLiveFavorite: () => false,
   toggleFavorite: async () => {},
+  updateFavoriteStatus: async () => {},
   toggleLiveFavorite: async () => {},
   addSearchHistory: async () => {},
   addWatchHistory: async () => '',
@@ -151,6 +154,15 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
       pending.delete(key);
     }
   }, [db, isFavorite, refreshUserData, space]);
+
+  const updateFavoriteStatus = useCallback(async (
+    siteUrl: string,
+    vodId: string,
+    status: FavoriteRecord['watchStatus']
+  ) => {
+    await dbUpdateFavoriteWatchStatus(db, siteUrl, vodId, status, space);
+    await refreshUserData();
+  }, [db, refreshUserData, space]);
 
   const isLiveFavorite = useCallback(
     (kind: 'm3u' | 'library', key: string) => liveFavorites.some((item) => (
@@ -254,6 +266,7 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         isFavorite,
         isLiveFavorite,
         toggleFavorite,
+        updateFavoriteStatus,
         toggleLiveFavorite,
         addSearchHistory,
         addWatchHistory,

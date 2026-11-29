@@ -6,6 +6,7 @@ export interface DownloadFolderGroup {
   vodName: string;
   count: number;
   activeCount: number;
+  queuedCount: number;
   completedCount: number;
   pausedCount: number;
   errorCount: number;
@@ -53,7 +54,8 @@ export function groupDownloadFolders(downloads: DownloadRecord[]) {
     if (current) {
       current.records.push(record);
       current.count += 1;
-      current.activeCount += record.state === 'active' ? 1 : 0;
+      current.activeCount += record.state === 'active' || record.state === 'recovering' ? 1 : 0;
+      current.queuedCount += record.state === 'queued' ? 1 : 0;
       current.completedCount += record.state === 'completed' ? 1 : 0;
       current.pausedCount += record.state === 'paused' ? 1 : 0;
       current.errorCount += record.state === 'error' ? 1 : 0;
@@ -65,7 +67,8 @@ export function groupDownloadFolders(downloads: DownloadRecord[]) {
       key,
       vodName: safeName(record.vodName),
       count: 1,
-      activeCount: record.state === 'active' ? 1 : 0,
+      activeCount: record.state === 'active' || record.state === 'recovering' ? 1 : 0,
+      queuedCount: record.state === 'queued' ? 1 : 0,
       completedCount: record.state === 'completed' ? 1 : 0,
       pausedCount: record.state === 'paused' ? 1 : 0,
       errorCount: record.state === 'error' ? 1 : 0,

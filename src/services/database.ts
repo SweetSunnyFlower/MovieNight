@@ -2,10 +2,11 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { PREDEFINED_IPTV_SOURCES } from '@/constants/iptv';
 import type { DownloadRecord, DownloadRequestedState, DownloadState, DownloadType } from '@/models/download';
 import type { AppSpace } from '@/models/space';
-import type { FavoriteInput, LiveFavoriteInput, LiveWatchHistoryInput, WatchHistoryInput } from '@/models/user-data';
+import type { FavoriteInput, FavoriteWatchStatus, LiveFavoriteInput, LiveWatchHistoryInput, WatchHistoryInput } from '@/models/user-data';
 import { getCurrentSpace } from '@/services/space-state';
 import { liveFavoriteChannelKey } from '@/utils/live-favorite';
 import { scopedSpaceId } from '@/utils/space';
+import { MAX_CONCURRENT_DOWNLOADS } from '@/utils/download-queue';
 import { stableWatchHistoryId } from '@/utils/watch-history';
 
 const VOD_ID_DB_PREFIX = 'vod:';
@@ -62,6 +63,7 @@ type InsertDownloadInput = {
   hlsManifestJson?: string;
   state?: DownloadState;
   requestedState?: DownloadRequestedState;
+  queueOrder?: number;
 };
 
 type DownloadProgressInput = {
@@ -72,6 +74,7 @@ type DownloadProgressInput = {
   hlsManifestJson?: string;
   lastError?: string;
   retryCount?: number;
+  queueOrder?: number;
 };
 
 function normalizeDownloadType(value?: string | null): DownloadType {
@@ -84,7 +87,7 @@ function normalizeRequestedState(value?: string | null): DownloadRequestedState 
 }
 
 function normalizeDownloadState(value?: string | null): DownloadState {
-  if (value === 'active' || value === 'recovering' || value === 'paused' || value === 'completed' || value === 'error') {
+  if (value === 'queued' || value === 'active' || value === 'recovering' || value === 'paused' || value === 'completed' || value === 'error') {
     return value;
   }
   return 'idle';
@@ -107,6 +110,7 @@ function normalizeDownloadRow(row: DownloadRow): DownloadRecord {
     leaseUntil: row.leaseUntil ?? 0,
     lastError: row.lastError ?? '',
     retryCount: row.retryCount ?? 0,
+    queueOrder: row.queueOrder ?? 0,
   };
 }
 
@@ -135,6 +139,7 @@ async function migrateFavoriteVodsSpace(db: SQLiteDatabase) {
         vodArea TEXT NOT NULL DEFAULT '',
         vodRemarks TEXT NOT NULL DEFAULT '',
         typeName TEXT NOT NULL DEFAULT '',
+        watchStatus TEXT NOT NULL DEFAULT 'watching',
         createdAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
         updatedAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
         UNIQUE(space, siteUrl, vodId)
@@ -298,6 +303,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
       bytesWritten INTEGER NOT NULL DEFAULT 0,
       totalBytes INTEGER NOT NULL DEFAULT 0,
       state TEXT NOT NULL DEFAULT 'idle',
+      queueOrder INTEGER NOT NULL DEFAULT 0,
       createdAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
       updatedAt INTEGER NOT NULL DEFAULT (strftime('%s','now'))
     );
@@ -313,6 +319,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
       vodArea TEXT NOT NULL DEFAULT '',
       vodRemarks TEXT NOT NULL DEFAULT '',
       typeName TEXT NOT NULL DEFAULT '',
+      watchStatus TEXT NOT NULL DEFAULT 'watching',
       createdAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
       updatedAt INTEGER NOT NULL DEFAULT (strftime('%s','now')),
       UNIQUE(space, siteUrl, vodId)
@@ -388,6 +395,9 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
   `);
 
   await migrateFavoriteVodsSpace(db);
+  const favoriteColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(favorite_vods)');
+  const existingFavoriteColumns = new Set(favoriteColumns.map((column) => column.name));
+  await ensureColumn(db, 'favorite_vods', 'watchStatus', `TEXT NOT NULL DEFAULT 'watching'`, existingFavoriteColumns);
   await migrateSearchHistorySpace(db);
   await db.execAsync(`
     UPDATE favorite_vods
@@ -429,6 +439,12 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
   await ensureColumn(db, 'downloads', 'leaseUntil', `INTEGER NOT NULL DEFAULT 0`, existingDownloadColumns);
   await ensureColumn(db, 'downloads', 'lastError', `TEXT NOT NULL DEFAULT ''`, existingDownloadColumns);
   await ensureColumn(db, 'downloads', 'retryCount', `INTEGER NOT NULL DEFAULT 0`, existingDownloadColumns);
+  await ensureColumn(db, 'downloads', 'queueOrder', `INTEGER NOT NULL DEFAULT 0`, existingDownloadColumns);
+  await db.runAsync(`
+    UPDATE downloads
+    SET queueOrder = createdAt * 1000 + rowid
+    WHERE queueOrder = 0
+  `);
 
   const watchHistoryColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(watch_history)');
   const existingWatchHistoryColumns = new Set(watchHistoryColumns.map((column) => column.name));
@@ -465,7 +481,8 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_watch_history_space_updated ON watch_history(space, updatedAt DESC);
     CREATE INDEX IF NOT EXISTS idx_live_favorite_space_updated ON live_favorite_channels(space, updatedAt DESC);
     CREATE INDEX IF NOT EXISTS idx_live_watch_space_updated ON live_watch_history(space, updatedAt DESC);
-    CREATE INDEX IF NOT EXISTS idx_downloads_runnable ON downloads(requestedState, state, leaseUntil, createdAt);
+    CREATE INDEX IF NOT EXISTS idx_downloads_runnable_v2 ON downloads(requestedState, state, leaseUntil, queueOrder);
+    CREATE INDEX IF NOT EXISTS idx_downloads_queue_order ON downloads(queueOrder);
   `);
 
   // Default sites are no longer shipped. Keep user-added/imported sites and
@@ -705,7 +722,7 @@ export async function deleteIptvSource(db: SQLiteDatabase, id: number, space: Ap
 // 列表查询不带 hlsManifestJson（可能很大）：UI 不读它，启动/恢复下载时会按 id 重新读取完整记录。
 const DOWNLOAD_LIST_COLUMNS = `id, space, vodName, episodeName, url, destPath, bytesWritten, totalBytes, state,
   downloadType, siteUrl, detailUrl, sourceName, headersJson, hlsDirPath, '' AS hlsManifestJson, requestedState,
-  leaseOwner, leaseUntil, lastError, retryCount, createdAt, updatedAt`;
+  leaseOwner, leaseUntil, lastError, retryCount, queueOrder, createdAt, updatedAt`;
 
 export async function getAllDownloads(db: SQLiteDatabase, space: AppSpace = getCurrentSpace()) {
   const rows = await db.getAllAsync<DownloadRow>(`SELECT ${DOWNLOAD_LIST_COLUMNS} FROM downloads WHERE space = ? ORDER BY createdAt DESC`, [space]);
@@ -731,8 +748,8 @@ export async function insertDownload(db: SQLiteDatabase, input: InsertDownloadIn
   await db.runAsync(
     `INSERT INTO downloads (
       id, space, vodName, episodeName, url, destPath, state, downloadType, siteUrl, detailUrl, sourceName,
-      headersJson, hlsDirPath, hlsManifestJson, requestedState, leaseOwner, leaseUntil, lastError, retryCount
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '', 0)`,
+      headersJson, hlsDirPath, hlsManifestJson, requestedState, leaseOwner, leaseUntil, lastError, retryCount, queueOrder
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '', 0, ?)`,
     [
       input.id,
       input.space ?? getCurrentSpace(),
@@ -749,6 +766,7 @@ export async function insertDownload(db: SQLiteDatabase, input: InsertDownloadIn
       input.hlsDirPath ?? '',
       input.hlsManifestJson ?? '',
       input.requestedState ?? 'running',
+      input.queueOrder ?? Date.now(),
     ]
   );
 }
@@ -795,6 +813,10 @@ export async function updateDownloadProgress(db: SQLiteDatabase, id: string, inp
     assignments.push('retryCount = ?');
     values.push(input.retryCount);
   }
+  if (input.queueOrder !== undefined) {
+    assignments.push('queueOrder = ?');
+    values.push(input.queueOrder);
+  }
 
   values.push(id);
   await db.runAsync(`UPDATE downloads SET ${assignments.join(', ')} WHERE id = ?`, values);
@@ -817,13 +839,25 @@ export async function updateDownloadRequestedState(db: SQLiteDatabase, id: strin
 export async function getRunnableDownloads(db: SQLiteDatabase, limit = 1) {
   const now = Math.floor(Date.now() / 1000);
   const rows = await db.getAllAsync<DownloadRow>(
-    `SELECT * FROM downloads
-     WHERE requestedState = 'running'
-       AND state NOT IN ('completed', 'error')
-       AND (leaseOwner = '' OR leaseUntil <= ?)
-     ORDER BY downloadType = 'hls' DESC, updatedAt ASC
+    `SELECT candidate.* FROM downloads candidate
+     WHERE candidate.requestedState = 'running'
+       AND candidate.state NOT IN ('paused', 'completed', 'error')
+       AND (candidate.leaseOwner = '' OR candidate.leaseUntil <= ?)
+       AND (
+         candidate.state <> 'queued'
+         OR (
+           SELECT COUNT(*)
+           FROM downloads leased
+           WHERE leased.leaseOwner <> ''
+             AND leased.leaseUntil > ?
+         ) < ${MAX_CONCURRENT_DOWNLOADS}
+       )
+     ORDER BY
+       CASE WHEN candidate.state = 'queued' THEN 1 ELSE 0 END,
+       candidate.queueOrder ASC,
+       candidate.updatedAt ASC
      LIMIT ?`,
-    [now, limit]
+    [now, now, limit]
   );
   return rows.map(normalizeDownloadRow);
 }
@@ -832,8 +866,18 @@ export async function acquireDownloadLease(db: SQLiteDatabase, id: string, owner
   const now = Math.floor(Date.now() / 1000);
   const result = await db.runAsync(
     `UPDATE downloads SET leaseOwner = ?, leaseUntil = ?, updatedAt = strftime("%s","now")
-     WHERE id = ? AND requestedState = 'running' AND state NOT IN ('completed', 'error') AND (leaseOwner = '' OR leaseUntil <= ?)`,
-    [owner, leaseUntil, id, now]
+     WHERE id = ?
+       AND requestedState = 'running'
+       AND state NOT IN ('paused', 'completed', 'error')
+       AND (leaseOwner = '' OR leaseUntil <= ?)
+       AND (
+         SELECT COUNT(*)
+         FROM downloads leased
+         WHERE leased.id <> ?
+           AND leased.leaseOwner <> ''
+           AND leased.leaseUntil > ?
+       ) < ${MAX_CONCURRENT_DOWNLOADS}`,
+    [owner, leaseUntil, id, now, id, now]
   );
   return result.changes > 0;
 }
@@ -877,19 +921,21 @@ export async function getFavorites(db: SQLiteDatabase, space: AppSpace = getCurr
     vodArea: string;
     vodRemarks: string;
     typeName: string;
+    watchStatus: string;
     createdAt: number;
     updatedAt: number;
   }>('SELECT * FROM favorite_vods WHERE space = ? ORDER BY updatedAt DESC', [space]);
   return rows.map((row) => ({
     ...row,
     vodId: decodeVodId(row.vodId) ?? '',
+    watchStatus: (row.watchStatus === 'completed' || row.watchStatus === 'paused' ? row.watchStatus : 'watching') as FavoriteWatchStatus,
   }));
 }
 
 export async function upsertFavorite(db: SQLiteDatabase, input: FavoriteInput, space: AppSpace = getCurrentSpace()) {
   await db.runAsync(
-    `INSERT INTO favorite_vods (id, space, siteUrl, detailUrl, vodId, vodName, vodPic, vodYear, vodArea, vodRemarks, typeName)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO favorite_vods (id, space, siteUrl, detailUrl, vodId, vodName, vodPic, vodYear, vodArea, vodRemarks, typeName, watchStatus)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(space, siteUrl, vodId) DO UPDATE SET
        detailUrl = excluded.detailUrl,
        vodName = excluded.vodName,
@@ -911,7 +957,23 @@ export async function upsertFavorite(db: SQLiteDatabase, input: FavoriteInput, s
       input.vodArea,
       input.vodRemarks,
       input.typeName,
+      input.watchStatus ?? 'watching',
     ]
+  );
+}
+
+export async function updateFavoriteWatchStatus(
+  db: SQLiteDatabase,
+  siteUrl: string,
+  vodId: string,
+  watchStatus: FavoriteWatchStatus,
+  space: AppSpace = getCurrentSpace()
+) {
+  await db.runAsync(
+    `UPDATE favorite_vods
+     SET watchStatus = ?, updatedAt = strftime('%s','now')
+     WHERE siteUrl = ? AND vodId = ? AND space = ?`,
+    [watchStatus, siteUrl, encodeVodId(vodId), space]
   );
 }
 

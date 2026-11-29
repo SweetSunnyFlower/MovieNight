@@ -1,6 +1,6 @@
 import { useScreenPalette } from '@/hooks/use-theme';
 import type { DownloadRecord, DownloadState } from '@/models/download';
-import { AlertCircle, CheckCircle2, DownloadCloud, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react-native';
+import { AlertCircle, CheckCircle2, Clock3, DownloadCloud, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 interface DownloadItemProps {
@@ -13,6 +13,8 @@ interface DownloadItemProps {
 
 function stateLabel(state: DownloadState) {
   switch (state) {
+    case 'queued':
+      return '排队中';
     case 'active':
       return '下载中';
     case 'recovering':
@@ -47,10 +49,11 @@ export function DownloadItem({ record, onPause, onResume, onCancel, onPlay }: Do
   const isCompleted = record.state === 'completed';
   const isPaused = record.state === 'paused';
   const isRecovering = record.state === 'recovering';
-  const isActive = record.state === 'active' || isRecovering;
+  const isQueued = record.state === 'queued';
+  const isActive = record.state === 'active' || isRecovering || isQueued;
   const isError = record.state === 'error';
   const semanticColor = isError ? palette.error : isCompleted ? palette.text : palette.secondaryText;
-  const StatusIcon = isCompleted ? CheckCircle2 : isError ? AlertCircle : isPaused ? Pause : DownloadCloud;
+  const StatusIcon = isCompleted ? CheckCircle2 : isError ? AlertCircle : isPaused ? Pause : isQueued ? Clock3 : DownloadCloud;
   const SecondaryIcon = isCompleted ? Trash2 : X;
 
   return (
@@ -64,7 +67,13 @@ export function DownloadItem({ record, onPause, onResume, onCancel, onPlay }: Do
           </View>
           <Text style={[styles.subtitle, { color: palette.secondaryText }]} numberOfLines={1}>
             {record.episodeName || '离线视频'} · {progressText}
+            {isError && record.retryCount > 0 ? ` · 已重试 ${record.retryCount} 次` : ''}
           </Text>
+          {isError && record.lastError ? (
+            <Text style={[styles.errorText, { color: palette.error }]} numberOfLines={2}>
+              {record.lastError}
+            </Text>
+          ) : null}
         </View>
       </View>
 
@@ -156,6 +165,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '500',
+  },
+  errorText: {
+    marginTop: 3,
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '600',
   },
   progressRow: {
     flexDirection: 'row',

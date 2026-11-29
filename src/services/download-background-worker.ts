@@ -16,15 +16,15 @@ export async function runBackgroundDownloadWorker() {
   await migrateDb(db);
 
   const owner = backgroundOwner();
-  const records = await getRunnableDownloads(db, BACKGROUND_MAX_RECORDS);
   const startedAt = Date.now();
 
-  for (const record of records) {
-    if (Date.now() - startedAt >= BACKGROUND_DEADLINE_MS) return;
+  while (Date.now() - startedAt < BACKGROUND_DEADLINE_MS) {
+    const [record] = await getRunnableDownloads(db, BACKGROUND_MAX_RECORDS);
+    if (!record) return;
 
     const leaseUntil = Math.floor(Date.now() / 1000) + LEASE_SECONDS;
     const acquired = await acquireDownloadLease(db, record.id, owner, leaseUntil);
-    if (!acquired) continue;
+    if (!acquired) return;
 
     try {
       await runDownloadInBackground(

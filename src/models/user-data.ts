@@ -1,3 +1,5 @@
+export type FavoriteWatchStatus = 'watching' | 'completed' | 'paused';
+
 export interface FavoriteRecord {
   id: string;
   siteUrl: string;
@@ -9,11 +11,14 @@ export interface FavoriteRecord {
   vodArea: string;
   vodRemarks: string;
   typeName: string;
+  watchStatus: FavoriteWatchStatus;
   createdAt: number;
   updatedAt: number;
 }
 
-export type FavoriteInput = Omit<FavoriteRecord, 'id' | 'createdAt' | 'updatedAt'>;
+export type FavoriteInput = Omit<FavoriteRecord, 'id' | 'createdAt' | 'updatedAt' | 'watchStatus'> & {
+  watchStatus?: FavoriteWatchStatus;
+};
 
 export interface SearchHistoryRecord {
   id: string;

@@ -9,6 +9,7 @@ import type { AppSpace } from '@/models/space';
 import {
   acquireDownloadLease,
   deleteDownload as dbDeleteDownload,
+  getAllDownloadsAcrossSpaces,
   getAppSetting,
   getDownloadById,
   getDownloadRequestedState,
@@ -23,10 +24,15 @@ import { notifyDownloadCompletedAsync } from '@/services/download-notification-s
 import { getCurrentSpace } from '@/services/space-state';
 import { buildFileDownloadName } from '@/utils/download-path';
 import { runConcurrentWorkers } from '@/utils/concurrent-workers';
+import {
+  countOccupiedDownloadSlots,
+  getSchedulableDownloads,
+  MAX_CONCURRENT_DOWNLOADS,
+} from '@/utils/download-queue';
 import { selectHlsMasterVariant } from '@/utils/hls-master-playlist';
 import { normalizeHttpUrl, originOfHttpUrl } from '@/utils/http-url';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 export interface StartDownloadOptions {
   siteUrl?: string;
@@ -107,10 +113,18 @@ const MAX_PLAYLIST_DEPTH = 5;
 const HLS_TEMP_SUFFIX = '.part';
 const RESUME_STATE_SUFFIX = '.resume.json';
 let foregroundOwnerCounter = 0;
+let queueOrderCounter = 0;
+let schedulingPromise: Promise<void> | null = null;
+let scheduleRequestedAgain = false;
 
 function generateId() {
   downloadIdCounter += 1;
   return `dl_${Date.now()}_${downloadIdCounter}`;
+}
+
+function nextQueueOrder() {
+  queueOrderCounter += 1;
+  return Date.now() * 1000 + queueOrderCounter;
 }
 
 export function isDownloadSupported() {
@@ -760,6 +774,9 @@ async function finishFileTask(db: SQLiteDatabase, id: string, entry: ActiveTask,
   } finally {
     removeActiveTaskIfCurrent(id, entry);
     await entry.releaseLease?.();
+    if (entry.mode === 'foreground') {
+      void scheduleQueuedDownloads(db, listener);
+    }
   }
 }
 
@@ -798,8 +815,9 @@ export async function startDownloadRecord(db: SQLiteDatabase, vodName: string, e
     sourceName: options?.sourceName ?? '',
     headersJson: headers ? JSON.stringify(headers) : '',
     hlsDirPath: hlsDir?.uri ?? '',
-    state: hls ? 'recovering' : 'active',
+    state: 'queued',
     requestedState: 'running',
+    queueOrder: nextQueueOrder(),
   });
 
   const record = await getDownloadById(db, id);
@@ -811,13 +829,13 @@ export async function startOrResumeForegroundDownload(db: SQLiteDatabase, record
   if (!isDownloadSupported()) throw new Error('当前平台不支持下载');
   const previous = stopActiveTask(record.id, 'replace') ?? stoppingTasks.get(record.id) ?? null;
   await waitForStoppedTask(previous);
-  await setRequestedState(db, record.id, 'running', record.downloadType === 'hls' ? 'recovering' : 'active', listener);
   const latest = await getDownloadById(db, record.id);
-  if (!latest) return;
+  if (!latest) return false;
 
   // 和后台 worker 共用租约：拿不到说明后台（或另一个前台任务）正在下载，不重复启动。
   const lease = createForegroundLease(db, latest.id);
-  if (!(await lease.acquire())) return;
+  if (!(await lease.acquire())) return false;
+  await setRequestedState(db, latest.id, 'running', latest.downloadType === 'hls' ? 'recovering' : 'active', listener);
 
   if (latest.downloadType === 'hls' || isHlsUrl(latest.url) || latest.destPath.toLowerCase().endsWith('.m3u8')) {
     const hlsController: HlsController = { paused: false };
@@ -855,16 +873,18 @@ export async function startOrResumeForegroundDownload(db: SQLiteDatabase, record
       } finally {
         removeActiveTaskIfCurrent(latest.id, entry);
         await lease.release();
+        void scheduleQueuedDownloads(db, listener);
       }
     })();
-    return;
+    return true;
   }
 
   const dest = fileFromUri(latest.destPath);
   if (!dest) {
     await lease.release();
     await updateProgress(db, latest.id, { state: 'error', lastError: '下载文件路径不可用' }, listener);
-    return;
+    void scheduleQueuedDownloads(db, listener);
+    return false;
   }
 
   let lastProgressFlush = 0;
@@ -886,7 +906,10 @@ export async function startOrResumeForegroundDownload(db: SQLiteDatabase, record
     await lease.release();
     console.error('[Download] Create file task failed:', err);
     await updateProgress(db, latest.id, { state: 'error', lastError: String(err) }, listener);
+    void scheduleQueuedDownloads(db, listener);
+    return false;
   }
+  return true;
 }
 
 export async function pauseDownloadRecord(db: SQLiteDatabase, id: string, listener?: DownloadChangeListener) {
@@ -894,10 +917,57 @@ export async function pauseDownloadRecord(db: SQLiteDatabase, id: string, listen
   await setRequestedState(db, id, 'paused', 'paused', listener);
 }
 
-export async function resumeDownloadRecord(db: SQLiteDatabase, id: string, listener?: DownloadChangeListener) {
+export async function queueDownloadForResume(db: SQLiteDatabase, id: string, queueOrder = nextQueueOrder(), listener?: DownloadChangeListener) {
   const record = await getDownloadById(db, id);
-  if (!record) return;
-  await startOrResumeForegroundDownload(db, record, listener);
+  if (!record || record.state === 'completed') return false;
+  await updateDownloadProgress(db, id, { queueOrder });
+  await setRequestedState(db, id, 'running', 'queued', listener);
+  return true;
+}
+
+export async function resumeDownloadRecord(db: SQLiteDatabase, id: string, listener?: DownloadChangeListener) {
+  const queued = await queueDownloadForResume(db, id, undefined, listener);
+  if (!queued) return;
+  await scheduleQueuedDownloads(db, listener);
+}
+
+export async function scheduleQueuedDownloads(db: SQLiteDatabase, listener?: DownloadChangeListener) {
+  if (Platform.OS !== 'web' && AppState.currentState !== 'active') return;
+  if (schedulingPromise) {
+    scheduleRequestedAgain = true;
+    return schedulingPromise;
+  }
+
+  schedulingPromise = (async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const all = await getAllDownloadsAcrossSpaces(db);
+    const locallyActive = new Set(activeTasks.keys());
+    const occupied = countOccupiedDownloadSlots(all, now, locallyActive);
+
+    let available = Math.max(0, MAX_CONCURRENT_DOWNLOADS - occupied);
+    if (available === 0) return;
+
+    const candidates = getSchedulableDownloads(all, now, locallyActive);
+
+    for (const record of candidates) {
+      if (available <= 0) break;
+      try {
+        if (await startOrResumeForegroundDownload(db, record, listener)) {
+          available -= 1;
+        }
+      } catch (error) {
+        console.warn('[Download] Start queued download failed:', record.id, error);
+      }
+    }
+  })().finally(() => {
+    schedulingPromise = null;
+    if (scheduleRequestedAgain) {
+      scheduleRequestedAgain = false;
+      void scheduleQueuedDownloads(db, listener);
+    }
+  });
+
+  return schedulingPromise;
 }
 
 export async function suspendForegroundDownloadsForAppState(db: SQLiteDatabase, listener?: DownloadChangeListener) {
@@ -936,6 +1006,7 @@ export async function cancelDownloadRecord(db: SQLiteDatabase, record: DownloadR
   await deleteDownloadedFiles(record);
   await dbDeleteDownload(db, record.id);
   listener?.(null);
+  void scheduleQueuedDownloads(db, listener);
 }
 
 export async function runDownloadInBackground(db: SQLiteDatabase, record: DownloadRecord, deadlineMs: number, maxHlsSegments: number) {
