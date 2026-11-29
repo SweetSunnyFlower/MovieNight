@@ -6,6 +6,12 @@ import { useSite } from '@/context/site-context';
 import { useSpace } from '@/context/space-context';
 import { useScreenPalette } from '@/hooks/use-theme';
 import type { VodClass, VodItem } from '@/models/vod';
+import {
+  categoryCacheKey,
+  normalizeCachedCategories,
+  readCategoryCache,
+  writeCategoryCache,
+} from '@/services/category-cache';
 import { fetchCategories, fetchVodByCategory } from '@/services/cms-api';
 import { addSite, getAllSites } from '@/services/database';
 import { fetchOnlineSiteSources } from '@/services/site-sources';
@@ -37,6 +43,8 @@ export default function CategoriesScreen() {
   const { site, sites, isHydrating, refreshSites } = useSite();
   // 只依赖 URL：refreshSites 每次都会生成新的 site 对象，依赖对象会重置用户的分类选择。
   const siteUrl = site?.url;
+  const siteId = site?.id;
+  const siteName = site?.name;
 
   const [categories, setCategories] = useState<VodClass[]>([]);
   const [selectedParentId, setSelectedParentId] = useState<number | null>(null);
@@ -55,6 +63,17 @@ export default function CategoriesScreen() {
   const pageCountRef = useRef(1);
   const categoryRequestRef = useRef(new LatestRequest());
   const itemRequestRef = useRef(new LatestRequest());
+  const categoryCache = useMemo(
+    () => siteId != null && siteUrl && siteName
+      ? {
+          key: categoryCacheKey({ space, siteId }),
+          siteId,
+          siteName,
+          siteUrl,
+        }
+      : null,
+    [siteId, siteName, siteUrl, space]
+  );
 
   const parents = useMemo(() => {
     const parentIds = new Set(categories.map((item) => item.type_pid).filter(Boolean));
@@ -105,36 +124,85 @@ export default function CategoriesScreen() {
     }
   }, [siteUrl]);
 
+  const applyCategoryData = useCallback(async (data: VodClass[]) => {
+    const usableCategories = normalizeCachedCategories(data);
+    setCategories(usableCategories);
+    const firstParent = usableCategories.find((item) => !item.type_pid || item.type_pid === 0)
+      ?? usableCategories[0]
+      ?? null;
+    const firstChild = firstParent
+      ? usableCategories.find((item) => item.type_pid === firstParent.type_id) ?? firstParent
+      : null;
+    setSelectedParentId(firstParent?.type_id ?? null);
+    setSelectedType(firstChild);
+    setSelectedYear(ALL_YEARS_LABEL);
+    setItems([]);
+    if (firstChild) {
+      await loadCategoryItems(firstChild, 1, false);
+    } else {
+      setErrorMsg('当前站点暂无分类');
+    }
+  }, [loadCategoryItems]);
+
   const loadCategories = useCallback(async () => {
-    if (!siteUrl) return;
+    if (!siteUrl || !categoryCache) return;
     const requestId = categoryRequestRef.current.next();
     itemRequestRef.current.invalidate();
     setLoadingCategories(true);
     setErrorMsg('');
+
+    let cached: Awaited<ReturnType<typeof readCategoryCache>> = null;
     try {
-      const data = await fetchCategories(siteUrl);
+      cached = await readCategoryCache(db, categoryCache.key, {
+        siteId: categoryCache.siteId,
+        siteUrl: categoryCache.siteUrl,
+      });
+    } catch (error) {
+      console.warn('[Categories] Read category cache failed:', error);
+    }
+    if (!categoryRequestRef.current.isCurrent(requestId)) return;
+
+    if (cached?.isFresh) {
+      try {
+        await applyCategoryData(cached.categories);
+      } finally {
+        if (categoryRequestRef.current.isCurrent(requestId)) setLoadingCategories(false);
+      }
+      return;
+    }
+
+    try {
+      const data = normalizeCachedCategories(await fetchCategories(siteUrl));
       if (!categoryRequestRef.current.isCurrent(requestId)) return;
-      setCategories(data);
-      const firstParent = data.find((item) => !item.type_pid || item.type_pid === 0) ?? data[0] ?? null;
-      const firstChild = firstParent
-        ? data.find((item) => item.type_pid === firstParent.type_id) ?? firstParent
-        : null;
-      setSelectedParentId(firstParent?.type_id ?? null);
-      setSelectedType(firstChild);
-      setSelectedYear(ALL_YEARS_LABEL);
-      setItems([]);
-      if (firstChild) await loadCategoryItems(firstChild, 1, false);
-      if (!data.length) setErrorMsg('当前站点暂无分类');
+      if (data.length > 0) {
+        try {
+          await writeCategoryCache(db, categoryCache.key, categoryCache, data);
+        } catch (error) {
+          console.warn('[Categories] Write category cache failed:', error);
+        }
+        if (!categoryRequestRef.current.isCurrent(requestId)) return;
+        await applyCategoryData(data);
+      } else if (cached) {
+        console.warn('[Categories] Empty category response; using stale cache');
+        await applyCategoryData(cached.categories);
+      } else {
+        await applyCategoryData([]);
+      }
     } catch (err) {
       if (!categoryRequestRef.current.isCurrent(requestId)) return;
       console.error('[Categories] Load categories error:', err);
-      setErrorMsg(err instanceof Error ? err.message : '分类加载失败');
+      if (cached) {
+        console.warn('[Categories] Category request failed; using stale cache');
+        await applyCategoryData(cached.categories);
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : '分类加载失败');
+      }
     } finally {
       if (categoryRequestRef.current.isCurrent(requestId)) {
         setLoadingCategories(false);
       }
     }
-  }, [siteUrl, loadCategoryItems]);
+  }, [applyCategoryData, categoryCache, db, siteUrl]);
 
   const autoImportSites = useCallback(async (signal?: AbortSignal) => {
     if (autoImportingRef.current) return;

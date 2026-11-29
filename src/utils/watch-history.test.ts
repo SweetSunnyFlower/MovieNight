@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getContinueWatchingPreview,
   getContinueWatchingRecords,
   hasResumableWatchProgress,
   stableWatchHistoryId,
@@ -81,5 +82,18 @@ describe('stableWatchHistoryId', () => {
     ];
 
     expect(getContinueWatchingRecords(records).map((item) => item.id)).toEqual(['latest', 'other-title']);
+  });
+
+  it('limits the continue watching strip to five cards', () => {
+    const records = Array.from({ length: 7 }, (_, index) => createRecord({
+      id: `record-${index}`,
+      vodId: String(index + 1),
+      vodName: `影片 ${index + 1}`,
+    }));
+
+    const preview = getContinueWatchingPreview(records);
+    expect(preview.records).toHaveLength(5);
+    expect(preview.total).toBe(7);
+    expect(preview.overflowCount).toBe(2);
   });
 });

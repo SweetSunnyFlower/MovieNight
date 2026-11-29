@@ -5,6 +5,7 @@ import { watchHistoryFolderKey } from '@/utils/media-groups';
 
 export const WATCH_HISTORY_START_GUARD_MILLIS = 3_000;
 export const WATCH_HISTORY_END_GUARD_MILLIS = 10_000;
+export const CONTINUE_WATCHING_PREVIEW_LIMIT = 5;
 
 export function canonicalEpisodeUrl(episodeUrl: string) {
   try {
@@ -65,4 +66,12 @@ export function getContinueWatchingRecords(records: WatchHistoryRecord[]) {
     }
   }
   return [...latestByFolder.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function getContinueWatchingPreview(records: WatchHistoryRecord[]) {
+  return {
+    records: records.slice(0, CONTINUE_WATCHING_PREVIEW_LIMIT),
+    total: records.length,
+    overflowCount: Math.max(0, records.length - CONTINUE_WATCHING_PREVIEW_LIMIT),
+  };
 }

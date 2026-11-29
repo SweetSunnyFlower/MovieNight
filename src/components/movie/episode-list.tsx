@@ -5,9 +5,10 @@ import { useScreenPalette } from '@/hooks/use-theme';
 import type { Episode } from '@/models/vod';
 import type { StartDownloadOptions } from '@/services/download-service';
 import { getEpisodeDownloadStatus, isEpisodeDownloadSelectable } from '@/utils/download-selection';
-import { Check, Download, Play, X } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Check, Clock3, Download, DownloadCloud, Play, X } from 'lucide-react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 
 interface EpisodeListProps {
   episodes: Episode[];
@@ -38,6 +39,77 @@ function isSameEpisode(episode: Episode, activeEpisode?: Episode | null) {
 
 function episodeKey(episode: Episode, index: number) {
   return `${episode.sourceIndex ?? 0}\u0000${episode.name}\u0000${episode.url}\u0000${index}`;
+}
+
+function DownloadingBorder({ color }: { color: string }) {
+  const [progress] = useState(() => new Animated.Value(0));
+  const [width, setWidth] = useState(120);
+  const glowWidth = Math.max(30, width * 0.42);
+  const leadingX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-glowWidth, width],
+  });
+  const trailingX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [width, -glowWidth],
+  });
+
+  useEffect(() => {
+    const animation = Animated.loop(
+      Animated.timing(progress, {
+        toValue: 1,
+        duration: 1600,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      })
+    );
+    animation.start();
+    return () => animation.stop();
+  }, [progress]);
+
+  return (
+    <View
+      pointerEvents="none"
+      style={styles.downloadingBorder}
+      onLayout={(event) => {
+        const nextWidth = event.nativeEvent.layout.width;
+        if (nextWidth > 0 && nextWidth !== width) setWidth(nextWidth);
+      }}>
+      <View style={[styles.downloadingBorderLine, { borderColor: color }]} />
+      <Animated.View
+        style={[
+          styles.downloadingGlow,
+          {
+            width: glowWidth,
+            top: -1,
+            transform: [{ translateX: leadingX }],
+          },
+        ]}>
+        <LinearGradient
+          colors={['transparent', color, 'transparent']}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+      <Animated.View
+        style={[
+          styles.downloadingGlow,
+          {
+            width: glowWidth,
+            bottom: -1,
+            transform: [{ translateX: trailingX }],
+          },
+        ]}>
+        <LinearGradient
+          colors={['transparent', color, 'transparent']}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+    </View>
+  );
 }
 
 export function EpisodeList({
@@ -168,14 +240,24 @@ export function EpisodeList({
         <View style={styles.headerActions}>
           <Text style={[styles.headerMeta, { color: palette.secondaryText }]}>共 {visibleEpisodes.length} 集 · 长按下载</Text>
           {batchMode ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="取消批量下载"
-              style={({ pressed }) => [styles.batchModeButton, { borderColor: palette.border }, pressed && styles.pressed]}
-              onPress={exitBatchMode}>
-              <X size={13} color={palette.secondaryText} strokeWidth={2} />
-              <Text style={[styles.batchModeText, { color: palette.secondaryText }]}>取消</Text>
-            </Pressable>
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="取消批量下载"
+                style={({ pressed }) => [styles.batchModeButton, { borderColor: palette.border }, pressed && styles.pressed]}
+                onPress={exitBatchMode}>
+                <X size={13} color={palette.secondaryText} strokeWidth={2} />
+                <Text style={[styles.batchModeText, { color: palette.secondaryText }]}>取消</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.selectAllButton, { borderColor: palette.border }, pressed && styles.pressed]}
+                onPress={toggleSelectAll}>
+                <Text style={[styles.selectAllText, { color: palette.text }]}>
+                  {allSelectableSelected ? '取消全选' : '全选'}
+                </Text>
+              </Pressable>
+            </>
           ) : episodes.length > 0 ? (
             <Pressable
               accessibilityRole="button"
@@ -203,26 +285,15 @@ export function EpisodeList({
         />
       ) : null}
 
-      {batchMode ? (
-        <View style={styles.batchToolbar}>
-          <Pressable
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.selectAllButton, { borderColor: palette.border }, pressed && styles.pressed]}
-            onPress={toggleSelectAll}>
-            <Text style={[styles.selectAllText, { color: palette.text }]}>
-              {allSelectableSelected ? '取消全选' : '全选'}
-            </Text>
-          </Pressable>
-          <Text style={[styles.batchHint, { color: palette.secondaryText }]}>
-            已完成、下载中和排队中的选集会自动跳过
-          </Text>
-        </View>
-      ) : null}
-
       <View style={styles.grid}>
         {episodeRows.map(({ episode, key, downloadStatus, selectable }) => {
           const active = isSameEpisode(episode, activeEpisode);
           const selected = selectedKeys.has(key);
+          const recordState = downloadStatus.record?.state;
+          const downloading = recordState === 'active' || recordState === 'recovering';
+          const queued = recordState === 'queued';
+          const completed = recordState === 'completed';
+          const unavailableOpacity = downloading ? 0.82 : queued ? 0.62 : completed ? 0.45 : 1;
           return (
             <View key={key} style={styles.episodeCell}>
               <Pressable
@@ -231,10 +302,15 @@ export function EpisodeList({
                 accessibilityLabel={`第 ${episode.name} 集${downloadStatus.label ? `，${downloadStatus.label}` : ''}`}
                 style={({ pressed }) => [
                   styles.episodeButton,
-                  batchMode && styles.batchEpisodeButton,
                   {
-                    borderColor: selected ? palette.text : active && !batchMode ? palette.text : palette.border,
-                    opacity: batchMode && !selectable ? 0.42 : 1,
+                    borderColor: selected
+                      ? palette.text
+                      : downloading
+                        ? palette.accent
+                        : active && !batchMode
+                          ? palette.text
+                          : palette.border,
+                    opacity: batchMode && !selectable ? unavailableOpacity : 1,
                   },
                   !batchMode && active && { backgroundColor: palette.text },
                   selected && { backgroundColor: palette.card },
@@ -251,7 +327,15 @@ export function EpisodeList({
                 onLongPress={batchMode ? undefined : () => onDownload(vodName, episode)}>
                 {batchMode ? (
                   <View style={[styles.checkbox, { borderColor: selected ? palette.text : palette.border }]}>
-                    {selected ? <Check size={10} color={palette.text} strokeWidth={2.6} /> : null}
+                    {selected ? (
+                      <Check size={10} color={palette.text} strokeWidth={2.6} />
+                    ) : downloading ? (
+                      <DownloadCloud size={9} color={palette.accent} strokeWidth={2.2} />
+                    ) : queued ? (
+                      <Clock3 size={9} color={palette.secondaryText} strokeWidth={2.2} />
+                    ) : completed ? (
+                      <Check size={9} color={palette.secondaryText} strokeWidth={2.4} />
+                    ) : null}
                   </View>
                 ) : active ? (
                   <Play size={12} color={palette.inverseText} fill={palette.inverseText} />
@@ -261,10 +345,8 @@ export function EpisodeList({
                   style={[styles.episodeText, { color: active && !batchMode ? palette.inverseText : palette.text }]}>
                   {episode.name}
                 </Text>
-                {batchMode && downloadStatus.label ? (
-                  <Text style={[styles.downloadStatus, { color: palette.secondaryText }]}>{downloadStatus.label}</Text>
-                ) : null}
               </Pressable>
+              {batchMode && downloading ? <DownloadingBorder color={palette.accent} /> : null}
             </View>
           );
         })}
@@ -335,15 +417,9 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     fontWeight: '800',
   },
-  batchToolbar: {
-    paddingHorizontal: EPISODE_LIST_LAYOUT.horizontalPadding,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
   selectAllButton: {
-    minHeight: 30,
-    paddingHorizontal: 10,
+    minHeight: 28,
+    paddingHorizontal: 8,
     borderWidth: StyleSheet.hairlineWidth,
     justifyContent: 'center',
   },
@@ -351,12 +427,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 15,
     fontWeight: '800',
-  },
-  batchHint: {
-    flex: 1,
-    fontSize: 10,
-    lineHeight: 14,
-    fontWeight: '600',
   },
   grid: {
     paddingHorizontal: EPISODE_LIST_LAYOUT.horizontalPadding,
@@ -376,13 +446,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 4,
     paddingHorizontal: 8,
-  },
-  batchEpisodeButton: {
-    minHeight: 54,
-    flexWrap: 'wrap',
-    alignContent: 'center',
+    overflow: 'hidden',
   },
   checkbox: {
+    position: 'absolute',
+    left: 6,
+    top: 12,
     width: 14,
     height: 14,
     borderWidth: StyleSheet.hairlineWidth,
@@ -395,12 +464,26 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontWeight: '800',
   },
-  downloadStatus: {
-    width: '100%',
-    textAlign: 'center',
-    fontSize: 9,
-    lineHeight: 12,
-    fontWeight: '700',
+  downloadingBorder: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    overflow: 'hidden',
+  },
+  downloadingBorderLine: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  downloadingGlow: {
+    position: 'absolute',
+    height: 2,
+    opacity: 0.95,
   },
   batchFooter: {
     paddingHorizontal: EPISODE_LIST_LAYOUT.horizontalPadding,

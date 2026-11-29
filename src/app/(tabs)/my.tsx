@@ -26,6 +26,7 @@ export default function MyScreen() {
   } = useUserData();
   const isHydrating = downloadsHydrating || userDataHydrating;
   const continueWatching = useMemo(() => getContinueWatchingRecords(watchHistory), [watchHistory]);
+  const showContinueWatching = !isHydrating && continueWatching.length > 0;
 
   const handleContinueWatchingPress = useCallback((record: WatchHistoryRecord) => {
     router.push({
@@ -57,20 +58,31 @@ export default function MyScreen() {
           <Text style={[styles.subtitle, { color: palette.secondaryText }]}>收藏、历史记录和下载内容都在这里</Text>
         </View>
 
-        {!isHydrating && continueWatching.length > 0 ? (
+        {showContinueWatching ? (
           <ContinueWatchingSection
             records={continueWatching}
             palette={palette}
             onPress={handleContinueWatchingPress}
+            onMore={() => router.push('/mine/watch-history')}
           />
         ) : null}
 
         {isHydrating ? (
-          <View style={[styles.menuList, styles.pageSection, { borderColor: palette.border }]}>
+          <View style={[
+            styles.menuList,
+            styles.pageSection,
+            showContinueWatching && styles.menuListAfterContinue,
+            { borderColor: palette.border },
+          ]}>
             <ListSkeleton rows={4} variant="menu" />
           </View>
         ) : (
-          <View style={[styles.menuList, styles.pageSection, { borderColor: palette.border }]}>
+          <View style={[
+            styles.menuList,
+            styles.pageSection,
+            showContinueWatching && styles.menuListAfterContinue,
+            { borderColor: palette.border },
+          ]}>
             <MenuItem
               title="我的收藏"
               subtitle="已收藏的影视"
@@ -185,6 +197,9 @@ const styles = StyleSheet.create({
   menuList: {
     marginTop: 24,
     borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  menuListAfterContinue: {
+    marginTop: 12,
   },
   menuItem: {
     minHeight: 70,

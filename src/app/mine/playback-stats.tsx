@@ -172,7 +172,9 @@ export default function PlaybackStatsScreen() {
                   key={item.key}
                   style={({ pressed }) => [styles.timelineRow, { borderBottomColor: palette.border }, pressed && styles.pressed]}
                   onPress={() => handleTimelinePress(item)}>
-                  <View style={[styles.timelineDot, { backgroundColor: isVod ? palette.accent : palette.secondaryText }]} />
+                  <View style={styles.timelineMarker}>
+                    <View style={[styles.timelineDot, { backgroundColor: isVod ? palette.accent : palette.secondaryText }]} />
+                  </View>
                   <View style={styles.timelineText}>
                     <Text style={[styles.timelineTitle, { color: palette.text }]} numberOfLines={1}>{title}</Text>
                     <Text style={[styles.timelineMeta, { color: palette.secondaryText }]} numberOfLines={1}>{meta}</Text>
@@ -279,6 +281,9 @@ const styles = StyleSheet.create({
     width: 18,
     height: 56,
     justifyContent: 'flex-end',
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+    overflow: 'hidden',
   },
   activityBar: {
     width: '100%',
@@ -301,7 +306,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   topRow: {
-    minHeight: 52,
+    minHeight: 58,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
@@ -309,6 +314,7 @@ const styles = StyleSheet.create({
   },
   topRank: {
     width: 20,
+    textAlign: 'center',
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '800',
@@ -318,21 +324,22 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   topName: {
-    flex: 1,
     fontSize: 14,
     lineHeight: 19,
     fontWeight: '700',
   },
   topMeta: {
     marginTop: 2,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '500',
   },
   topCount: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '800',
+    minWidth: 42,
+    textAlign: 'right',
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '600',
   },
   timeline: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -343,6 +350,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  timelineMarker: {
+    width: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   timelineDot: {
     width: 8,
@@ -365,6 +377,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   timelineTime: {
+    textAlign: 'right',
     fontSize: 11,
     lineHeight: 15,
     fontWeight: '600',
