@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App-level override for expo-video's prebuilt fullscreen layout.
+     Keeps the native buffering spinner visible while the player is buffering. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:id="@+id/enclosing_layout"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@android:color/black"
+  android:keepScreenOn="true"
+  tools:context="expo.modules.video.FullscreenPlayerActivity">
+
+  <androidx.media3.ui.PlayerView
+    android:id="@+id/player_view"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black"
+    android:keepScreenOn="true"
+    app:show_buffering="when_playing"
+    app:use_controller="true" />
+
+</FrameLayout>
