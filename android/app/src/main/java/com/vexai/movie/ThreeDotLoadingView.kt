@@ -26,6 +26,8 @@ class ThreeDotLoadingView @JvmOverloads constructor(
   private val dotRadius = dp(6f)
   private val dotGap = dp(10f)
   private val bounceDistance = dp(10f)
+  private val horizontalPadding = dp(5f)
+  private val verticalPadding = dp(5f)
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = Color.WHITE
     setShadowLayer(dp(3f), 0f, dp(1f), 0x99000000.toInt())
@@ -39,8 +41,8 @@ class ThreeDotLoadingView @JvmOverloads constructor(
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-    val desiredWidth = (dotRadius * 2f * 3f + dotGap * 2f).toInt()
-    val desiredHeight = (dotRadius * 2f + bounceDistance + dp(6f)).toInt()
+    val desiredWidth = (dotRadius * 2f * 3f + dotGap * 2f + horizontalPadding * 2f).toInt()
+    val desiredHeight = (dotRadius * 2f + bounceDistance + verticalPadding * 2f).toInt()
     setMeasuredDimension(
       resolveSize(desiredWidth, widthMeasureSpec),
       resolveSize(desiredHeight, heightMeasureSpec)
@@ -51,7 +53,8 @@ class ThreeDotLoadingView @JvmOverloads constructor(
     super.onDraw(canvas)
     val totalWidth = dotRadius * 2f * 3f + dotGap * 2f
     val startX = (width - totalWidth) / 2f + dotRadius
-    val baseY = height / 2f
+    // Keep the bounced dot and its shadow inside the View's bounds.
+    val baseY = height - verticalPadding - dotRadius
 
     for (index in 0..2) {
       val phase = (progress + index * 0.18f) % 1f
