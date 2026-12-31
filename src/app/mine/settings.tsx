@@ -310,12 +310,6 @@ export default function SettingsScreen() {
               palette={palette}
             />
             <ActionSettingItem
-              title="直播源管理"
-              subtitle="添加和管理电视直播 M3U 源"
-              onPress={() => router.push('/live-sources')}
-              palette={palette}
-            />
-            <ActionSettingItem
               title="版本更新"
               subtitle={checkingUpdate ? '正在检查最新版本...' : `${space === 'hidden' ? '隐藏空间 · ' : ''}当前版本：${getCurrentAppVersion()}`}
               onPress={checkVersionUpdate}

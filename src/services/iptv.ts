@@ -1,9 +1,36 @@
 import type { IptvChannel } from '@/models/iptv';
+import {
+  YANGSHIPIN_CHANNELS,
+  YANGSHIPIN_CCTV_SOURCE_URL,
+  YANGSHIPIN_SATELLITE_SOURCE_URL,
+  isYangshipinChannelUrl,
+  yangshipinChannelUrl,
+} from '@/constants/yangshipin';
 import { fetchTextWithTimeout } from '@/services/http';
+import { resolveYangshipinChannel } from '@/services/yangshipin';
 import { parseM3U } from '@/utils/iptv';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+function getYangshipinIptvChannels(sourceUrl?: string) {
+  const channels = sourceUrl === YANGSHIPIN_SATELLITE_SOURCE_URL
+    ? YANGSHIPIN_CHANNELS.filter((channel) => channel.group === '卫视')
+    : sourceUrl === YANGSHIPIN_CCTV_SOURCE_URL
+      ? YANGSHIPIN_CHANNELS.filter((channel) => channel.group === '央视')
+      : YANGSHIPIN_CHANNELS;
+  return channels.map((channel) => ({
+    name: channel.name,
+    url: yangshipinChannelUrl(channel.id),
+    group: channel.group,
+    tvgId: channel.tvgId,
+  }));
+}
+
 export async function fetchIptvChannels(url: string, signal?: AbortSignal) {
+  if (url.startsWith('yangshipin://')) {
+    const channels = getYangshipinIptvChannels(url);
+    if (channels.length === 0) throw new Error('未知的央视频频道分类');
+    return channels;
+  }
   const content = await fetchTextWithTimeout(url, { signal }, 20000);
   const channels = parseM3U(content);
   if (channels.length === 0) {
@@ -12,13 +39,26 @@ export async function fetchIptvChannels(url: string, signal?: AbortSignal) {
   return channels;
 }
 
-export async function probeIptvSource(url: string) {
-  const content = await fetchTextWithTimeout(url, {}, 10000);
+export async function probeIptvSource(url: string, signal?: AbortSignal) {
+  if (url.startsWith('yangshipin://')) {
+    const channels = getYangshipinIptvChannels(url);
+    if (channels.length === 0) throw new Error('未知的央视频频道分类');
+    return channels.length;
+  }
+  const content = await fetchTextWithTimeout(url, { signal }, 10000);
   const channels = parseM3U(content);
   return channels.length;
 }
 
 export async function probeStreamUrl(url: string, externalSignal?: AbortSignal) {
+  if (isYangshipinChannelUrl(url)) {
+    try {
+      await resolveYangshipinChannel(url, { signal: externalSignal });
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   const handleExternalAbort = () => controller.abort();

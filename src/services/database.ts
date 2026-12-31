@@ -1,5 +1,4 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { PREDEFINED_IPTV_SOURCES } from '@/constants/iptv';
 import type { DownloadRecord, DownloadRequestedState, DownloadState, DownloadType } from '@/models/download';
 import type { AppSpace } from '@/models/space';
 import type { FavoriteInput, FavoriteWatchStatus, LiveFavoriteInput, LiveWatchHistoryInput, WatchHistoryInput } from '@/models/user-data';
@@ -503,16 +502,6 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     );
   `);
 
-  // Seed predefined IPTV sources if table is empty
-  const iptvCount = await db.getFirstAsync<{ cnt: number }>("SELECT COUNT(*) as cnt FROM iptv_sources WHERE space = 'normal'");
-  if (iptvCount?.cnt === 0) {
-    for (const source of PREDEFINED_IPTV_SOURCES) {
-      await db.runAsync(
-        "INSERT INTO iptv_sources (url, name, isActive, space) VALUES (?, ?, 0, 'normal')",
-        [source.url, source.name]
-      );
-    }
-  }
 }
 
 // ===== App Settings CRUD =====

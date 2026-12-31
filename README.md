@@ -3,14 +3,14 @@
 | 首页 | 分类 | 搜索 |
 | :---: | :---: | :---: |
 | <a href="./docs/images/01-home.png"><img src="./docs/images/01-home.png" alt="首页" width="260"></a> | <a href="./docs/images/02-categories.png"><img src="./docs/images/02-categories.png" alt="分类" width="260"></a> | <a href="./docs/images/03-search.png"><img src="./docs/images/03-search.png" alt="搜索" width="260"></a> |
-| **电视 · 我的直播源** | **在线频道库** | **我的** |
-| <a href="./docs/images/04-tv.png"><img src="./docs/images/04-tv.png" alt="电视 · 我的直播源" width="260"></a> | <a href="./docs/images/05-tv-library.png"><img src="./docs/images/05-tv-library.png" alt="在线频道库" width="260"></a> | <a href="./docs/images/06-my.png"><img src="./docs/images/06-my.png" alt="我的" width="260"></a> |
+| **我的** |  |  |
+| <a href="./docs/images/06-my.png"><img src="./docs/images/06-my.png" alt="我的" width="260"></a> |  |  |
 | **我的收藏** | **观看历史** | **设置** |
 | <a href="./docs/images/07-favorites.png"><img src="./docs/images/07-favorites.png" alt="我的收藏" width="260"></a> | <a href="./docs/images/08-watch-history.png"><img src="./docs/images/08-watch-history.png" alt="观看历史" width="260"></a> | <a href="./docs/images/09-settings.png"><img src="./docs/images/09-settings.png" alt="设置" width="260"></a> |
-| **站点管理** | **添加站点** | **直播源管理** |
-| <a href="./docs/images/10-sites.png"><img src="./docs/images/10-sites.png" alt="站点管理" width="260"></a> | <a href="./docs/images/11-site-edit.png"><img src="./docs/images/11-site-edit.png" alt="添加站点" width="260"></a> | <a href="./docs/images/12-live-sources.png"><img src="./docs/images/12-live-sources.png" alt="直播源管理" width="260"></a> |
-| **添加直播源** | **影视详情** | **播放器** |
-| <a href="./docs/images/13-live-source-edit.png"><img src="./docs/images/13-live-source-edit.png" alt="添加直播源" width="260"></a> | <a href="./docs/images/13-detail.png"><img src="./docs/images/13-detail.png" alt="影视详情" width="260"></a> | <a href="./docs/images/14-player.png"><img src="./docs/images/14-player.png" alt="播放器" width="260"></a> |
+| **站点管理** | **添加站点** | **影视详情** |
+| <a href="./docs/images/10-sites.png"><img src="./docs/images/10-sites.png" alt="站点管理" width="260"></a> | <a href="./docs/images/11-site-edit.png"><img src="./docs/images/11-site-edit.png" alt="添加站点" width="260"></a> | <a href="./docs/images/13-detail.png"><img src="./docs/images/13-detail.png" alt="影视详情" width="260"></a> |
+| **播放器** |  |  |
+| <a href="./docs/images/14-player.png"><img src="./docs/images/14-player.png" alt="播放器" width="260"></a> |  |  |
 | **全站点搜索** | **搜索结果** | **搜索历史** |
 | <a href="./docs/images/15-aggregate-search.png"><img src="./docs/images/15-aggregate-search.png" alt="全站点搜索" width="260"></a> | <a href="./docs/images/12-search-results.png"><img src="./docs/images/12-search-results.png" alt="搜索结果" width="260"></a> | <a href="./docs/images/07-search-history.png"><img src="./docs/images/07-search-history.png" alt="搜索历史" width="260"></a> |
 | **观看历史详情** | **我的下载** | **下载详情** |
@@ -20,7 +20,7 @@
 
 # Movie Night
 
-一个基于 Expo / React Native 实现的移动端影视 + IPTV 应用，支持影视推荐、CMS 资源站搜索、分类浏览、在线播放、收藏、观看历史、离线下载，以及 M3U / iptv-org 在线频道库的电视直播。
+一个基于 Expo / React Native 实现的移动端影视 + IPTV 应用，支持影视推荐、CMS 资源站搜索、分类浏览、在线播放、收藏、观看历史、离线下载，以及央视频 CCTV / 卫视直播。
 
 > 项目当前基于 Expo SDK 58。涉及 Expo API 时，请优先参考对应版本文档：<https://docs.expo.dev/versions/v58.0.0/>
 
@@ -68,7 +68,7 @@
 ### 收藏与历史
 
 - 支持收藏 / 取消收藏影视。
-- 支持收藏 / 取消收藏直播频道（我的直播源与在线频道库都支持）。
+- 支持收藏 / 取消收藏直播频道（CCTV 与卫视频道都支持）。
 - 我的收藏和观看历史都采用影视 / 直播混排，按更新时间倒序排列，并用标签区分类型。
 - 影视收藏可进入详情，直播收藏可直接进入横屏直播播放页。
 - 观看历史支持影视文件夹分组、直播频道单独删除与整体清空。
@@ -90,13 +90,14 @@
 
 ### 电视直播
 
-- 底部「电视」Tab 提供「我的直播源」和「在线频道库」两个来源。
-- 我的直播源支持手动添加 / 编辑 / 删除 M3U 地址，首次安装会预置中国频道、中文频道、新闻分类、全球全量四个 iptv-org 源。
-- 我的直播源使用左侧来源栏 + 右侧频道列表的商城式布局，频道列表支持搜索、收藏与可见窗口自动探测。
-- 在线频道库从 iptv-org API 同步到本地 SQLite，支持按国家 / 语言 / 分类筛选，默认显示中国大陆频道。
-- 在线频道库支持展示全部 `alt_names`，搜索可同时匹配频道名与别名。
+- 底部「电视」Tab 提供「CCTV」和「卫视」两个分类，内置 63 个央视频公开频道。
+- 电视页采用「直播舞台 + 频道旋钮」布局：点击横向频道卡会切换舞台预览，舞台实时显示当前节目、播出进度和下一档节目。
+- 每个频道可打开完整节目单，支持查看北京时间前两日至后四日的节目、自动定位正在播出的节目，以及日期切换。
+- 播放过程中打开的节目单是右侧抽屉，视频继续播放并保持可见；节目单抽屉与频道列表抽屉使用相同宽度、背景色和头部排版。
+- 播放时由 App 直接调用央视频公开取流接口并生成临时鉴权，流地址到期或播放失败时自动重新签发。
+- 收藏、历史记录和频道切换使用稳定的内置频道地址，不会保存会过期的签名流地址。
 - 直播播放页为全屏横屏，自动隐藏控制，只保留返回、频道名和频道列表入口；支持失败自动重连与手动重试。
-- 频道可用性探测只针对当前窗口内的频道，避免一次性请求全部频道。
+- 央视停更的节目单会由央视网节目数据兜底；国学频道等官方没有节目数据的频道会明确显示「当天暂无节目单」，不影响直播播放。
 
 ## 技术选型
 
@@ -105,11 +106,11 @@
 | 应用框架 | Expo SDK 58 | 提供跨平台运行、原生模块集成和构建能力 |
 | UI 框架 | React Native 0.88 | 移动端 UI 基础框架 |
 | 路由 | expo-router | 基于文件系统的路由管理 |
-| 数据库 | expo-sqlite | 本地持久化站点、收藏、历史、下载记录、直播源与频道库缓存 |
+| 数据库 | expo-sqlite | 本地持久化站点、收藏、历史与下载记录 |
 | 文件系统 | expo-file-system | 本地下载文件、HLS 分片落盘 |
 | 播放器 | expo-video | 在线 / 本地视频播放与横屏直播播放 |
 | 屏幕方向 | expo-screen-orientation | 直播播放页横屏锁定与页面方向恢复 |
-| 直播数据 | iptv-org API | 频道、流、语言、分类等在线频道库数据 |
+| 直播数据 | 央视频公开接口 | App 内置频道表与现场取流解析 |
 | 图片 | expo-image | 海报、Logo、图标等图片展示 |
 | 动画 | react-native-reanimated | Tab icon 等交互动效 |
 | 玻璃效果 | expo-glass-effect | 底部悬浮玻璃 TabBar，低版本环境自动降级 |
@@ -125,7 +126,6 @@ src/
     (tabs)/                 # 首页、分类、搜索入口、电视、我的
     mine/                   # 我的收藏、观看历史、下载剧集等二级页面
     sites/                  # 站点管理与编辑
-    live-sources/           # 直播源管理与编辑
     _layout.tsx             # 根布局、Provider、数据库初始化
     detail.tsx              # 影视详情页
     player.tsx              # 影视播放页
@@ -133,7 +133,6 @@ src/
     search.tsx              # 搜索页
   components/
     movie/                  # 影视业务组件：卡片、剧集、下载项等
-    iptv/                   # 直播筛选抽屉等组件
     ui/                     # 通用 UI 组件
     themed-text.tsx         # 主题文本
     themed-view.tsx         # 主题容器
@@ -142,12 +141,11 @@ src/
     api.ts                  # API 常量
     app-settings.ts         # 应用设置常量
     sites.ts                # 默认资源站配置
-    iptv.ts                 # 默认直播源配置
+    yangshipin.ts           # 央视频 CCTV / 卫视频道表
     theme.ts                # 主题色、字体、间距
   context/
     download-context.tsx    # 下载任务管理
     site-context.tsx        # 当前站点管理
-    iptv-context.tsx        # 直播源管理
     user-data-context.tsx   # 影视/直播收藏、搜索历史、观看历史
   models/                   # TypeScript 数据模型
   services/
@@ -155,8 +153,8 @@ src/
     database.ts             # SQLite 表结构与数据访问
     douban-api.ts           # 首页推荐数据接口
     playback-resolver.ts    # 播放地址解析与 source 构建
-    iptv.ts                 # M3U 拉取、解析缓存、可用性探测
-    iptv-library.ts         # iptv-org 在线频道库同步与查询
+    iptv.ts                 # 内置频道到直播模型映射、可用性探测
+    yangshipin.ts           # 央视频请求签名、取流与短时缓存
   utils/
     image-url.ts            # 图片 URL 规范化与请求头
     media-groups.ts         # 下载 / 历史分组工具
@@ -171,14 +169,13 @@ src/
 
 - `src/app/(tabs)/index.tsx`：首页
 - `src/app/(tabs)/categories.tsx`：分类
-- `src/app/(tabs)/tv.tsx`：电视（我的直播源 / 在线频道库）
+- `src/app/(tabs)/tv.tsx`：电视（CCTV / 卫视）
 - `src/app/(tabs)/my.tsx`：我的
 - `src/app/search.tsx`：搜索页
 - `src/app/detail.tsx`：详情页
 - `src/app/player.tsx`：影视播放页
 - `src/app/live-player.tsx`：横屏直播播放页
 - `src/app/sites/index.tsx`：站点管理
-- `src/app/live-sources/index.tsx`：直播源管理
 
 底部 TabBar 在 `src/app/(tabs)/_layout.tsx` 中配置，当前实现为悬浮玻璃样式，并为选中的 icon 添加持续摆动动画。
 
@@ -213,8 +210,6 @@ src/
 - 影视观看历史、直播观看历史
 - 下载任务记录
 - 应用设置
-- M3U 直播源及其频道缓存
-- iptv-org 在线频道库、流、语言、分类与筛选数据
 
 数据库访问集中在 `src/services/database.ts`，业务层通过 Context 调用，避免页面直接操作 SQL。
 
@@ -236,19 +231,21 @@ const { site, sites, setActiveSite, refreshSites } = useSite();
 
 切换站点后，搜索、分类、详情等页面会使用新的资源站地址。
 
-### 5. 直播源与在线频道库
+### 5. 央视频直播
 
 直播相关逻辑主要分布在：
 
 - `src/app/(tabs)/tv.tsx`
-- `src/app/live-sources/index.tsx`
+- `src/app/yangshipin-guide.tsx`
 - `src/app/live-player.tsx`
+- `src/constants/yangshipin.ts`
 - `src/services/iptv.ts`
-- `src/services/iptv-library.ts`
+- `src/services/yangshipin.ts`
+- `src/services/yangshipin-epg.ts`
 
-我的直播源会拉取 M3U 并解析频道，解析结果按源缓存到 SQLite；再次进入时先展示缓存，再后台刷新。频道列表只对当前可见窗口内的流做可用性探测。
+电视页只展示央视频公开频道，按 CCTV 与卫视分组。频道表内置在 App 中，不再显示自定义 M3U 或 iptv-org 在线频道库。直播舞台会随频道旋钮的选择更新节目信息，独立节目单页则提供完整时间表。
 
-在线频道库通过 jsDelivr CDN 拉取 iptv-org API，失败时自动回退到 `iptv-org.github.io`。频道、流、语言、分类等数据同步到本地 SQLite，支持国家、语言、分类筛选，并以 `alt_names` 参与搜索。
+`yangshipin.ts` 在设备本地生成公开取流接口所需的客户端签名并请求播放地址。返回地址统一升级为 HTTPS，按接口给出的有效期缓存；播放出错时会强制重新签发地址。`yangshipin-epg.ts` 直接解码央视频按日提供的 protobuf 节目单，读取失败时对可用频道回退到央视网节目接口。
 
 ### 6. 播放解析
 
@@ -268,8 +265,7 @@ const { site, sites, setActiveSite, refreshSites } = useSite();
 
 直播播放页位于 `src/app/live-player.tsx`：
 
-- 我的直播源频道直接把 M3U 中的 URL 交给 `expo-video`。
-- 在线频道库频道按 `channelId` 查询本地流，选择最优清晰度并携带 Referer / User-Agent。
+- CCTV 与卫视频道播放前先由内置解析器换取短时 HLS 地址，再把 HTTPS 地址交给 `expo-video`。
 - 进入时锁定横屏，退出恢复竖屏；播放出错会自动重连，3 次失败后显示手动重试。
 
 ### 7. 离线下载
@@ -762,15 +758,11 @@ android/gradle/wrapper/gradle-wrapper.properties
 - `normalizeImageUrl` 是否能正确拼接 baseUrl。
 - 当前资源站是否允许外链图片。
 
-### 7. 在线频道库同步失败
+### 7. 直播播放一段时间后停止
 
-在线频道库默认从 jsDelivr CDN 拉取 iptv-org API，失败会自动回退到 `iptv-org.github.io`。如果两边都超时或返回非 JSON，优先检查手机网络、代理或运营商拦截；「服务器返回的数据格式无效」通常表示拿到了 HTML 错误页而不是 JSON。
+常见原因是直播流本身的分片返回 404、连接被重置，或央视频调整了公开接口。播放器会重新签发央视频地址并重连当前频道，最多 3 次；仍失败会显示「播放失败，请重试」。如果所有频道同时失效，通常需要更新 App 内置的频道表或协议参数。
 
-### 8. 直播播放一段时间后停止
-
-常见原因是直播流本身的分片返回 404 或连接被重置。播放器会自动重连当前频道，最多 3 次；仍失败会显示「播放失败，请重试」。如果频繁发生，建议在频道列表中换一个可用线路，或重新同步 / 刷新直播源。
-
-### 9. 执行 prebuild 后 Release 构建异常
+### 8. 执行 prebuild 后 Release 构建异常
 
 `npx expo prebuild --platform android` 会先清空再重建 `android/` 目录，因此下面这些手动原生修改会被重置为 Expo 模板默认值：
 

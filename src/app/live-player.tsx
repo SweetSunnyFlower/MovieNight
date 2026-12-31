@@ -1,31 +1,67 @@
 import { getIptvLibraryStreams, getSortedIptvLibraryStreams } from '@/services/iptv-library';
 import { fetchIptvChannels, getCachedIptvChannels } from '@/services/iptv';
-import type { IptvChannel } from '@/models/iptv';
-import type { IptvLibraryStream } from '@/models/iptv';
+import {
+  YANGSHIPIN_CCTV_SOURCE_URL,
+  YANGSHIPIN_SATELLITE_SOURCE_URL,
+  getYangshipinChannel,
+  isYangshipinChannelUrl,
+} from '@/constants/yangshipin';
+import { resolveYangshipinChannel } from '@/services/yangshipin';
+import {
+  fetchYangshipinProgrammes,
+  getCurrentProgramme,
+  getShanghaiDateKey,
+  getYangshipinGuideDays,
+  type YangshipinProgramme,
+} from '@/services/yangshipin-epg';
+import type { IptvChannel, IptvLibraryStream } from '@/models/iptv';
 import { useUserData } from '@/context/user-data-context';
+import { useScreenPalette } from '@/hooks/use-theme';
 import { useEvent } from 'expo';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
-import { ChevronLeft, Heart, List, X } from 'lucide-react-native';
+import { CalendarDays, ChevronLeft, Heart, List, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Dimensions, Easing, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Animated,
+  Dimensions,
+  Easing,
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { liveFavoriteChannelKey } from '@/utils/live-favorite';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
-const DRAWER_WIDTH = SCREEN_WIDTH * 0.78;
+const SIDE_PANEL_WIDTH = Math.min(SCREEN_WIDTH * 0.78, 360);
+const GUIDE_ROW_HEIGHT = 62;
 
 function firstParam(value?: string | string[]) {
   return Array.isArray(value) ? value[0] : value;
+}
+
+async function prepareLiveSource(url: string, force = false) {
+  if (!isYangshipinChannelUrl(url)) {
+    return { source: { uri: url } as VideoSource };
+  }
+  const resolved = await resolveYangshipinChannel(url, { force });
+  // 央视频 CDN 会用取流接口下发的 UID / User-Agent 校验分片请求，必须原样传给播放器。
+  return { source: { uri: resolved.url, headers: resolved.headers } as VideoSource };
 }
 
 export default function LivePlayerScreen() {
   const router = useRouter();
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
+  const palette = useScreenPalette();
   const params = useLocalSearchParams<{
     kind?: string;
     url?: string;
@@ -56,8 +92,18 @@ export default function LivePlayerScreen() {
   const [playbackFailed, setPlaybackFailed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerChannels, setDrawerChannels] = useState<IptvChannel[]>([]);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideDays, setGuideDays] = useState(() => getYangshipinGuideDays());
+  const [guideDate, setGuideDate] = useState(() => getShanghaiDateKey(Date.now()));
+  const [guideProgrammes, setGuideProgrammes] = useState<YangshipinProgramme[]>([]);
+  const [guideLoading, setGuideLoading] = useState(false);
+  const [guideError, setGuideError] = useState('');
+  const [guideRetryNonce, setGuideRetryNonce] = useState(0);
+  const [guideNowMs, setGuideNowMs] = useState(() => Date.now());
+  const [guideX] = useState(() => new Animated.Value(SIDE_PANEL_WIDTH));
+  const guideRequestRef = useRef(0);
   const [controlsVisible, setControlsVisible] = useState(true);
-  const [drawerX] = useState(() => new Animated.Value(DRAWER_WIDTH));
+  const [drawerX] = useState(() => new Animated.Value(SIDE_PANEL_WIDTH));
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryCountRef = useRef(0);
   const libraryStreamsRef = useRef<IptvLibraryStream[]>([]);
@@ -96,7 +142,7 @@ export default function LivePlayerScreen() {
 
   useEffect(() => {
     Animated.timing(drawerX, {
-      toValue: drawerOpen ? 0 : DRAWER_WIDTH,
+      toValue: drawerOpen ? 0 : SIDE_PANEL_WIDTH,
       duration: 240,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
@@ -104,9 +150,55 @@ export default function LivePlayerScreen() {
   }, [drawerOpen, drawerX]);
 
   useEffect(() => {
+    Animated.timing(guideX, {
+      toValue: guideOpen ? 0 : SIDE_PANEL_WIDTH,
+      duration: 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [guideOpen, guideX]);
+
+  useEffect(() => {
+    if (!guideOpen) return;
+    const timer = setInterval(() => setGuideNowMs(Date.now()), 30 * 1000);
+    return () => clearInterval(timer);
+  }, [guideOpen]);
+
+  useEffect(() => {
+    if (!guideOpen || !isYangshipinChannelUrl(currentUrl)) return;
+    const requestId = ++guideRequestRef.current;
+    const controller = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开面板或切换日期后立即展示加载态，旧请求由 AbortController 取消
+    setGuideLoading(true);
+    setGuideError('');
+    setGuideProgrammes([]);
+    void fetchYangshipinProgrammes(currentUrl, guideDate, { signal: controller.signal })
+      .then((programmes) => {
+        if (requestId !== guideRequestRef.current) return;
+        setGuideProgrammes(programmes);
+      })
+      .catch((reason) => {
+        if (requestId !== guideRequestRef.current) return;
+        if (reason instanceof Error && reason.name === 'AbortError') return;
+        setGuideError(reason instanceof Error ? reason.message : '节目单加载失败');
+      })
+      .finally(() => {
+        if (requestId === guideRequestRef.current) setGuideLoading(false);
+      });
+    return () => controller.abort();
+  }, [currentUrl, guideDate, guideOpen, guideRetryNonce]);
+
+  useEffect(() => {
     if (kind !== 'm3u') return;
     const sourceId = Number(firstParam(params.sourceId));
-    const sourceUrl = firstParam(params.sourceUrl);
+    const channelUrl = firstParam(params.url) ?? '';
+    const explicitSourceUrl = firstParam(params.sourceUrl);
+    const builtinSourceUrl = isYangshipinChannelUrl(channelUrl)
+      ? (getYangshipinChannel(channelUrl)?.group === '卫视'
+        ? YANGSHIPIN_SATELLITE_SOURCE_URL
+        : YANGSHIPIN_CCTV_SOURCE_URL)
+      : '';
+    const sourceUrl = explicitSourceUrl || builtinSourceUrl;
     let cancelled = false;
     (async () => {
       try {
@@ -122,7 +214,7 @@ export default function LivePlayerScreen() {
     return () => {
       cancelled = true;
     };
-  }, [db, kind, params.sourceId, params.sourceUrl]);
+  }, [db, kind, params.sourceId, params.sourceUrl, params.url]);
 
   useEffect(() => {
     const gen = ++loadGenRef.current;
@@ -137,22 +229,23 @@ export default function LivePlayerScreen() {
         if (kind === 'm3u') {
           libraryStreamsRef.current = [];
           libraryStreamIndexRef.current = 0;
-          const uri = firstParam(params.url) ?? '';
-          if (!uri) throw new Error('缺少播放地址');
+          const channelUrl = firstParam(params.url) ?? '';
+          if (!channelUrl) throw new Error('缺少播放地址');
+          const prepared = await prepareLiveSource(channelUrl);
           if (isStale()) return;
-          await replaceSource({ uri });
+          await replaceSource(prepared.source);
           if (!isStale()) {
-            setCurrentUrl(uri);
+            setCurrentUrl(channelUrl);
             setChannelName(firstParam(params.name) ?? '直播');
             setChannelLogo(firstParam(params.logo) ?? '');
-            setCurrentSource({ uri });
+            setCurrentSource(prepared.source);
             retryCountRef.current = 0;
             const sourceId = Number(firstParam(params.sourceId));
             void addLiveWatchHistory({
               kind: 'm3u',
               channelId: null,
               channelName: firstParam(params.name) ?? '直播',
-              channelUrl: uri,
+              channelUrl,
               tvgId: firstParam(params.tvgId) ?? null,
               sourceId: Number.isFinite(sourceId) && sourceId > 0 ? sourceId : null,
               sourceName: firstParam(params.sourceName) ?? '',
@@ -214,7 +307,7 @@ export default function LivePlayerScreen() {
     return () => {
       cancelled = true;
     };
-  }, [addLiveWatchHistory, db, kind, params.channelId, params.name, params.logo, params.sourceId, params.sourceName, params.url, player, replaceSource, retryNonce]);
+  }, [addLiveWatchHistory, db, kind, params.channelId, params.name, params.logo, params.sourceId, params.sourceName, params.tvgId, params.url, player, replaceSource, retryNonce]);
 
   const showLoading = loading || (!isPlaying && status !== 'error' && !errorMsg);
 
@@ -293,8 +386,14 @@ export default function LivePlayerScreen() {
     const timer = setTimeout(async () => {
       if (retryGen !== loadGenRef.current) return;
       try {
-        await replaceSource(currentSource);
+        const refreshed = isYangshipinChannelUrl(currentUrl)
+          ? await prepareLiveSource(currentUrl, true)
+          : null;
         if (retryGen !== loadGenRef.current) return;
+        const nextSource = refreshed?.source ?? currentSource;
+        await replaceSource(nextSource);
+        if (retryGen !== loadGenRef.current) return;
+        if (refreshed) setCurrentSource(refreshed.source);
         player.play();
       } catch (error) {
         console.warn('[LivePlayer] Retry failed:', error);
@@ -306,21 +405,22 @@ export default function LivePlayerScreen() {
       setReconnecting(false);
     }, 1600);
     return () => clearTimeout(timer);
-  }, [status, currentSource, errorMsg, player, kind, addLiveWatchHistory, params.channelId, replaceSource]);
+  }, [status, currentSource, currentUrl, errorMsg, player, kind, addLiveWatchHistory, params.channelId, replaceSource]);
 
   const switchChannel = useCallback(async (channel: IptvChannel) => {
     setDrawerOpen(false);
+    setGuideOpen(false);
     setErrorMsg('');
     const gen = ++loadGenRef.current;
     try {
-      const source: VideoSource = { uri: channel.url };
-      await replaceSource(source);
+      const prepared = await prepareLiveSource(channel.url);
+      await replaceSource(prepared.source);
       if (gen !== loadGenRef.current) return;
       player.play();
       setCurrentUrl(channel.url);
       setChannelName(channel.name);
       setChannelLogo(channel.logo ?? '');
-      setCurrentSource(source);
+      setCurrentSource(prepared.source);
       retryCountRef.current = 0;
       const sourceId = Number(firstParam(params.sourceId));
       void addLiveWatchHistory({
@@ -346,13 +446,18 @@ export default function LivePlayerScreen() {
     setPlaybackFailed(false);
     setReconnecting(true);
     try {
-      await replaceSource(currentSource);
+      const prepared = isYangshipinChannelUrl(currentUrl)
+        ? await prepareLiveSource(currentUrl, true)
+        : null;
+      const nextSource = prepared?.source ?? currentSource;
+      await replaceSource(nextSource);
+      if (prepared) setCurrentSource(prepared.source);
       player.play();
     } catch (error) {
       console.warn('[LivePlayer] Manual retry failed:', error);
     }
     setReconnecting(false);
-  }, [currentSource, player, replaceSource]);
+  }, [currentSource, currentUrl, player, replaceSource]);
 
   const favoriteKind = kind === 'library' ? 'library' : 'm3u';
   const favoriteChannelId = favoriteKind === 'library'
@@ -414,12 +519,39 @@ export default function LivePlayerScreen() {
   }, [showControls]);
 
   const handleBack = useCallback(() => {
+    if (guideOpen) {
+      setGuideOpen(false);
+      return;
+    }
     if (router.canGoBack()) {
       router.back();
     } else {
       router.replace('/tv');
     }
-  }, [router]);
+  }, [guideOpen, router]);
+
+  const openProgrammeGuide = useCallback(() => {
+    if (!isYangshipinChannelUrl(currentUrl)) return;
+    showControls();
+    setDrawerOpen(false);
+    if (guideOpen) {
+      setGuideOpen(false);
+      return;
+    }
+    const now = Date.now();
+    const days = getYangshipinGuideDays(now);
+    const today = days.find((day) => day.isToday)?.dateKey ?? days[0].dateKey;
+    setGuideDays(days);
+    setGuideNowMs(now);
+    if (!days.some((day) => day.dateKey === guideDate)) setGuideDate(today);
+    setGuideOpen(true);
+  }, [currentUrl, guideDate, guideOpen, showControls]);
+
+  const guideCurrentProgramme = getCurrentProgramme(guideProgrammes, guideNowMs);
+  const guideCurrentIndex = guideCurrentProgramme
+    ? guideProgrammes.findIndex((programme) => programme.start === guideCurrentProgramme.start)
+    : -1;
+  const guideSelectedDay = guideDays.find((day) => day.dateKey === guideDate) ?? guideDays[0];
 
   return (
     <View style={styles.container}>
@@ -495,6 +627,15 @@ export default function LivePlayerScreen() {
               <List size={20} color="#fff" strokeWidth={2} />
             </Pressable>
           ) : null}
+          {isYangshipinChannelUrl(currentUrl) ? (
+            <Pressable
+              style={styles.controlButton}
+              onPress={openProgrammeGuide}
+              hitSlop={8}
+              accessibilityLabel="节目单">
+              <CalendarDays size={20} color="#fff" strokeWidth={2} />
+            </Pressable>
+          ) : null}
           <Pressable
             style={[styles.controlButton, styles.favoriteButton]}
             collapsable={false}
@@ -542,8 +683,109 @@ export default function LivePlayerScreen() {
           showsVerticalScrollIndicator={false}
         />
       </Animated.View>
+
+      {guideOpen ? (
+        <Pressable style={styles.guideBackdrop} onPress={() => setGuideOpen(false)} />
+      ) : null}
+      <Animated.View
+        pointerEvents={guideOpen ? 'auto' : 'none'}
+        style={[styles.guidePanel, { transform: [{ translateX: guideX }] }]}>
+        <View style={[styles.guideHeader, { paddingTop: Math.max(insets.top, 10) }]}>
+          <View style={styles.guideHeaderText}>
+            <Text style={styles.drawerTitle}>节目单</Text>
+            <Text style={styles.guideChannel} numberOfLines={1}>{channelName} · 北京时间</Text>
+          </View>
+          <Pressable onPress={() => setGuideOpen(false)} hitSlop={10} accessibilityLabel="关闭节目单">
+            <X size={20} color="#FFFFFF" strokeWidth={1.9} />
+          </Pressable>
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.guideDays}>
+          {guideDays.map((day) => {
+            const selected = day.dateKey === guideDate;
+            return (
+              <Pressable
+                key={day.dateKey}
+                onPress={() => setGuideDate(day.dateKey)}
+                style={[styles.guideDayTab, { backgroundColor: selected ? '#F4F1FA' : '#23252D' }]}>
+                <Text style={[styles.guideDayLabel, { color: selected ? '#17131F' : '#FFFFFF' }]}>{day.label}</Text>
+                <Text style={[styles.guideDayDate, { color: selected ? '#17131F' : 'rgba(255,255,255,0.5)' }]}>
+                  {day.dateKey.slice(4, 6)}/{day.dateKey.slice(6, 8)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        <View style={styles.guideSummary}>
+          <Text style={styles.guideSummaryDay}>
+            {guideSelectedDay.label} · {guideSelectedDay.dateKey.slice(4, 6)}/{guideSelectedDay.dateKey.slice(6, 8)} {guideSelectedDay.weekday}
+          </Text>
+          <Text style={styles.guideSummaryCount}>
+            {guideLoading ? '加载中' : `${guideProgrammes.length} 档`}
+          </Text>
+        </View>
+
+        {guideLoading ? (
+          <View style={styles.guideState}>
+            <ActivityIndicator size="small" color="rgba(255,255,255,0.6)" />
+            <Text style={styles.guideStateText}>正在加载节目单…</Text>
+          </View>
+        ) : guideError ? (
+          <View style={styles.guideState}>
+            <Text style={styles.guideStateText}>{guideError}</Text>
+            <Pressable onPress={() => setGuideRetryNonce((value) => value + 1)} style={styles.guideRetry}>
+              <Text style={styles.guideRetryText}>重试</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <FlatList
+            key={`${currentUrl}-${guideDate}-${guideProgrammes.length > 0 ? 'ready' : 'empty'}`}
+            data={guideProgrammes}
+            keyExtractor={(item, index) => `${item.start}-${index}`}
+            showsVerticalScrollIndicator={false}
+            initialScrollIndex={guideSelectedDay.isToday && guideCurrentIndex >= 0 ? Math.max(0, guideCurrentIndex - 2) : undefined}
+            getItemLayout={(_, index) => ({ length: GUIDE_ROW_HEIGHT, offset: GUIDE_ROW_HEIGHT * index, index })}
+            ListEmptyComponent={(
+              <View style={styles.guideState}>
+                <Text style={styles.guideStateText}>当天暂无节目单</Text>
+              </View>
+            )}
+            ListFooterComponent={guideProgrammes.length > 0 ? <View style={styles.guideListFooter} /> : undefined}
+            renderItem={({ item }) => {
+              const current = guideSelectedDay.isToday && guideNowMs >= item.start && guideNowMs < item.stop;
+              const finished = guideNowMs >= item.stop;
+              return (
+                <View style={[styles.guideRow, current && styles.guideRowCurrent]}>
+                  {current ? <View style={[styles.guideCurrentBar, { backgroundColor: palette.accent }]} /> : null}
+                  <Text style={[
+                    styles.guideRowTime,
+                    { color: current ? palette.accent : finished ? 'rgba(255,255,255,0.4)' : '#FFFFFF' },
+                  ]}>
+                    {formatShanghaiClock(item.start)}
+                    <Text style={styles.guideRowEnd}>{'\n'}{formatShanghaiClock(item.stop)} 结束</Text>
+                  </Text>
+                  <Text
+                    numberOfLines={2}
+                    style={[
+                      styles.guideRowTitle,
+                      { color: current ? '#FFFFFF' : finished ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.9)' },
+                    ]}>
+                    {item.title}
+                  </Text>
+                </View>
+              );
+            }}
+          />
+        )}
+      </Animated.View>
     </View>
   );
+}
+
+function formatShanghaiClock(timestampMs: number) {
+  const shanghai = new Date(timestampMs + 8 * 60 * 60 * 1000);
+  return `${String(shanghai.getUTCHours()).padStart(2, '0')}:${String(shanghai.getUTCMinutes()).padStart(2, '0')}`;
 }
 
 function DotsLoading() {
@@ -732,11 +974,103 @@ const styles = StyleSheet.create({
     top: 0,
     right: 0,
     bottom: 0,
-    width: DRAWER_WIDTH,
+    width: SIDE_PANEL_WIDTH,
     backgroundColor: '#111111',
     zIndex: 4,
     elevation: 4,
   },
+  guideBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.24)',
+    zIndex: 5,
+    elevation: 5,
+  },
+  guidePanel: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    width: SIDE_PANEL_WIDTH,
+    backgroundColor: '#111111',
+    zIndex: 6,
+    elevation: 6,
+  },
+  guideHeader: {
+    minHeight: 56,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.12)',
+  },
+  guideHeaderText: { flex: 1, minWidth: 0 },
+  guideChannel: { marginTop: 1, color: 'rgba(255,255,255,0.52)', fontSize: 10, lineHeight: 14, fontWeight: '600' },
+  guideDays: { paddingHorizontal: 12, paddingTop: 9, paddingBottom: 8, gap: 6 },
+  guideDayTab: {
+    width: 58,
+    height: 50,
+    paddingTop: 2,
+    paddingBottom: 8,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
+  guideDayLabel: { fontSize: 12, lineHeight: 16, fontWeight: '800' },
+  guideDayDate: { fontSize: 9, lineHeight: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  guideSummary: {
+    minHeight: 34,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  guideSummaryDay: { color: 'rgba(255,255,255,0.52)', fontSize: 10, lineHeight: 14, fontWeight: '700' },
+  guideSummaryCount: { color: 'rgba(255,255,255,0.38)', fontSize: 10, lineHeight: 14, fontWeight: '600' },
+  guideState: {
+    flex: 1,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  guideListFooter: { height: 120 },
+  guideStateText: { color: 'rgba(255,255,255,0.56)', textAlign: 'center', fontSize: 12, lineHeight: 17, fontWeight: '600' },
+  guideRetry: { paddingHorizontal: 15, paddingVertical: 8, backgroundColor: 'rgba(255,255,255,0.12)' },
+  guideRetryText: { color: '#FFFFFF', fontSize: 11, lineHeight: 15, fontWeight: '800' },
+  guideRow: {
+    height: GUIDE_ROW_HEIGHT,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.08)',
+  },
+  guideRowCurrent: { backgroundColor: 'rgba(255,255,255,0.075)' },
+  guideCurrentBar: {
+    position: 'absolute',
+    left: 0,
+    top: 9,
+    bottom: 9,
+    width: 3,
+    borderRadius: 2,
+  },
+  guideRowTime: {
+    width: 68,
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  guideRowEnd: { fontSize: 9, lineHeight: 13, fontWeight: '500', color: 'rgba(255,255,255,0.4)' },
+  guideRowTitle: { flex: 1, minWidth: 0, fontSize: 12, lineHeight: 17, fontWeight: '700' },
   drawerHeader: {
     height: 56,
     paddingHorizontal: 16,

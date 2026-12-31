@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useSQLiteContext } from 'expo-sqlite';
+import { isYangshipinChannelUrl } from '@/constants/yangshipin';
 import { useSpace } from '@/context/space-context';
 import {
   clearSearchHistory as dbClearSearchHistory,
@@ -110,10 +111,11 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
     ]);
     if (spaceRef.current !== requestSpace) return;
     setFavorites(fav);
-    setLiveFavorites(liveFav);
+    // 旧 M3U / iptv-org 直播来源已移除，保留数据库行但不再向新版界面暴露。
+    setLiveFavorites(liveFav.filter((item) => isYangshipinChannelUrl(item.channelUrl)));
     setSearchHistory(searches);
     setWatchHistory(watches);
-    setLiveWatchHistory(liveWatches);
+    setLiveWatchHistory(liveWatches.filter((item) => isYangshipinChannelUrl(item.channelUrl)));
   }, [db, space]);
 
   useEffect(() => {
