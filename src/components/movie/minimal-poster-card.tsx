@@ -4,9 +4,16 @@ import { memo, type ReactNode } from 'react';
 import { Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
 
 export const POSTER_GRID_GAP = 1;
+export const POSTER_GRID_HORIZONTAL_INSET = 16;
 export const POSTER_GRID_COLUMNS = 3;
 export const POSTER_GRID_ITEM_WIDTH = (Dimensions.get('window').width - POSTER_GRID_GAP * (POSTER_GRID_COLUMNS - 1)) / POSTER_GRID_COLUMNS;
 export const POSTER_GRID_ITEM_HEIGHT = POSTER_GRID_ITEM_WIDTH * 1.48;
+export const INSET_POSTER_GRID_ITEM_WIDTH = (
+  Dimensions.get('window').width
+  - POSTER_GRID_HORIZONTAL_INSET * 2
+  - POSTER_GRID_GAP * (POSTER_GRID_COLUMNS - 1)
+) / POSTER_GRID_COLUMNS;
+export const INSET_POSTER_GRID_ITEM_HEIGHT = INSET_POSTER_GRID_ITEM_WIDTH * 1.48;
 
 type MinimalPosterCardProps = {
   imageUrl?: string;
@@ -16,9 +23,10 @@ type MinimalPosterCardProps = {
   index?: number;
   onPress: () => void;
   topRight?: ReactNode;
+  inset?: boolean;
 };
 
-function MinimalPosterCardComponent({ imageUrl, imageHeaders, title, meta, index = 0, onPress, topRight }: MinimalPosterCardProps) {
+function MinimalPosterCardComponent({ imageUrl, imageHeaders, title, meta, index = 0, onPress, topRight, inset = false }: MinimalPosterCardProps) {
   const isLastColumn = index % POSTER_GRID_COLUMNS === POSTER_GRID_COLUMNS - 1;
 
   return (
@@ -26,6 +34,7 @@ function MinimalPosterCardComponent({ imageUrl, imageHeaders, title, meta, index
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
+        inset && styles.insetCard,
         !isLastColumn && styles.cardGap,
         pressed && styles.pressed,
       ]}>
@@ -57,6 +66,10 @@ const styles = StyleSheet.create({
   },
   cardGap: {
     marginRight: POSTER_GRID_GAP,
+  },
+  insetCard: {
+    width: INSET_POSTER_GRID_ITEM_WIDTH,
+    height: INSET_POSTER_GRID_ITEM_HEIGHT,
   },
   poster: {
     width: '100%',

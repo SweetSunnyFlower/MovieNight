@@ -71,7 +71,7 @@ export function SkeletonBlock({ style }: SkeletonBlockProps) {
   return (
     <View
       onLayout={handleLayout}
-      style={[styles.block, { backgroundColor: colors.backgroundElement }, style, styles.square]}>
+      style={[styles.block, { backgroundColor: colors.backgroundElement }, styles.defaultRadius, style]}>
       {progress ? (
         <Animated.View
           pointerEvents="none"
@@ -92,7 +92,7 @@ const styles = StyleSheet.create({
   block: {
     overflow: 'hidden',
   },
-  square: {
+  defaultRadius: {
     borderRadius: 0,
   },
   shimmerBand: {

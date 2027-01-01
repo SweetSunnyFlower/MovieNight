@@ -20,8 +20,7 @@ import {
   View,
 } from 'react-native';
 
-const PROGRAMME_CARD_HEIGHT = 74;
-const PROGRAMME_CARD_GAP = 8;
+const ROW_HEIGHT = 76;
 
 function firstParam(value?: string | string[]) {
   return Array.isArray(value) ? value[0] : value;
@@ -52,6 +51,10 @@ export default function YangshipinGuideScreen() {
   const programmes = useMemo(() => programmesByDate[selectedDate] ?? [], [programmesByDate, selectedDate]);
   const currentProgramme = useMemo(
     () => (selectedDay.isToday ? getCurrentProgramme(programmes, nowMs) : null),
+    [nowMs, programmes, selectedDay.isToday]
+  );
+  const nextProgramme = useMemo(
+    () => (selectedDay.isToday ? programmes.find((programme) => programme.start > nowMs) ?? null : null),
     [nowMs, programmes, selectedDay.isToday]
   );
   const currentIndex = currentProgramme
@@ -105,26 +108,12 @@ export default function YangshipinGuideScreen() {
         contentContainerStyle={styles.dayStrip}>
         {days.map((day) => {
           const selected = day.dateKey === selectedDate;
+          const color = selected ? palette.accent : day.isToday ? palette.text : palette.secondaryText;
           return (
-            <Pressable
-              key={day.dateKey}
-              onPress={() => setSelectedDate(day.dateKey)}
-              style={[
-                styles.dayTab,
-                {
-                  backgroundColor: selected ? palette.text : palette.segmentBackground,
-                  borderColor: day.isToday && !selected ? palette.accent : 'transparent',
-                },
-              ]}>
-              <Text style={[
-                styles.dayLabel,
-                { color: selected ? palette.inverseText : day.isToday ? palette.accent : palette.text },
-              ]}>
-                {day.label}
-              </Text>
-              <Text style={[styles.dayDate, { color: selected ? palette.inverseText : palette.secondaryText }]}>
-                {day.dateKey.slice(4, 6)}/{day.dateKey.slice(6, 8)} {day.weekday}
-              </Text>
+            <Pressable key={day.dateKey} onPress={() => setSelectedDate(day.dateKey)} style={styles.dayTab}>
+              <Text style={[styles.dayLabel, { color }]}>{day.label}</Text>
+              <Text style={[styles.dayDate, { color }]}>{day.dateKey.slice(4, 6)}/{day.dateKey.slice(6, 8)}</Text>
+              <View style={[styles.dayIndicator, { backgroundColor: selected ? palette.accent : 'transparent' }]} />
             </Pressable>
           );
         })}
@@ -142,25 +131,17 @@ export default function YangshipinGuideScreen() {
       ) : error ? (
         <View style={styles.centerState}>
           <Text style={[styles.stateText, { color: palette.secondaryText }]}>{error}</Text>
-          <Pressable style={[styles.retryButton, { backgroundColor: palette.text }]} onPress={retry}>
-            <View style={styles.retryContent}>
-              <RefreshCw size={14} color={palette.inverseText} strokeWidth={2} />
-              <Text style={[styles.retryText, { color: palette.inverseText }]}>重试</Text>
-            </View>
+          <Pressable onPress={retry} style={styles.retryButton}>
+            <RefreshCw size={15} color={palette.accent} strokeWidth={2} />
+            <Text style={[styles.retryText, { color: palette.accent }]}>重试</Text>
           </Pressable>
         </View>
       ) : (
         <>
-          <View style={styles.scheduleHeader}>
-            <View>
-              <Text style={[styles.sectionEyebrow, { color: palette.accent }]}>PROGRAMME GUIDE</Text>
-              <Text style={[styles.sectionTitle, { color: palette.text }]}>节目时间表</Text>
-            </View>
-            <View style={[styles.countBadge, { backgroundColor: palette.segmentBackground }]}>
-              <Text style={[styles.countText, { color: palette.secondaryText }]}>
-                {selectedDay.label} · {programmes.length} 档
-              </Text>
-            </View>
+          <View style={styles.summaryRow}>
+            <Text style={[styles.summaryText, { color: palette.secondaryText }]}>
+              {selectedDay.dateKey.slice(4, 6)}/{selectedDay.dateKey.slice(6, 8)} {selectedDay.weekday} · {programmes.length} 档
+            </Text>
           </View>
           <FlatList
             key={selectedDate}
@@ -169,11 +150,7 @@ export default function YangshipinGuideScreen() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.listContent}
             initialScrollIndex={selectedDay.isToday && currentIndex >= 0 ? Math.max(0, currentIndex - 4) : undefined}
-            getItemLayout={(_, index) => ({
-              length: PROGRAMME_CARD_HEIGHT + PROGRAMME_CARD_GAP,
-              offset: (PROGRAMME_CARD_HEIGHT + PROGRAMME_CARD_GAP) * index,
-              index,
-            })}
+            getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: ROW_HEIGHT * index, index })}
             ListEmptyComponent={(
               <View style={styles.centerState}>
                 <Text style={[styles.stateText, { color: palette.secondaryText }]}>当天暂无节目单</Text>
@@ -183,31 +160,47 @@ export default function YangshipinGuideScreen() {
             renderItem={({ item }) => {
               const current = selectedDay.isToday && nowMs >= item.start && nowMs < item.stop;
               const finished = nowMs >= item.stop;
-              const primaryText = current ? '#FFFFFF' : finished ? palette.secondaryText : palette.text;
+              const isNext = selectedDay.isToday && nextProgramme?.start === item.start;
+              const progress = current
+                ? Math.max(0, Math.min(1, (nowMs - item.start) / (item.stop - item.start)))
+                : 0;
+              const primaryColor = current ? palette.accent : finished ? palette.secondaryText : palette.text;
+              const secondaryColor = current ? palette.accent : palette.secondaryText;
               return (
-                <View
-                  style={[
-                    styles.programmeCard,
-                    { backgroundColor: current ? palette.accent : palette.segmentBackground },
-                  ]}>
+                <View style={styles.row}>
                   <View style={styles.timeColumn}>
-                    <Text style={[styles.startTime, { color: primaryText }]}>
-                      {formatShanghaiTime(item.start)}
-                    </Text>
-                    <Text style={[styles.endTime, { color: current ? 'rgba(255,255,255,0.72)' : palette.secondaryText }]}>
-                      {formatShanghaiTime(item.stop)} 结束
-                    </Text>
+                    <Text style={[styles.startTime, { color: primaryColor }]}>{formatShanghaiTime(item.start)}</Text>
+                    <Text style={[styles.endTime, { color: secondaryColor }]}>{formatShanghaiTime(item.stop)} 结束</Text>
                   </View>
-                  <View style={[styles.cardDivider, { backgroundColor: current ? 'rgba(255,255,255,0.3)' : palette.border }]} />
-                  <View style={styles.programmeText}>
-                    <Text numberOfLines={2} style={[styles.programmeTitle, { color: primaryText }]}>
-                      {item.title}
-                    </Text>
+                  <View style={styles.axisColumn}>
+                    <View style={[styles.axisLine, { backgroundColor: palette.border }]} />
                     {current ? (
-                      <View style={styles.liveRow}>
-                        <View style={styles.liveDot} />
-                        <Text style={styles.liveText}>正在播出</Text>
+                      <View style={[styles.currentDot, { borderColor: palette.accent, backgroundColor: palette.background }]}>
+                        <View style={[styles.currentDotCore, { backgroundColor: palette.accent }]} />
                       </View>
+                    ) : (
+                      <View
+                        style={[
+                          styles.dot,
+                          {
+                            backgroundColor: isNext ? palette.background : finished ? palette.border : palette.text,
+                            borderColor: isNext ? palette.accent : palette.border,
+                          },
+                        ]}
+                      />
+                    )}
+                  </View>
+                  <View style={styles.programmeText}>
+                    <Text numberOfLines={2} style={[styles.programmeTitle, { color: primaryColor }]}>{item.title}</Text>
+                    {current ? (
+                      <View style={styles.liveMeta}>
+                        <Text style={[styles.liveLabel, { color: palette.accent }]}>正在播出</Text>
+                        <View style={[styles.progressTrack, { backgroundColor: palette.border }]}>
+                          <View style={[styles.progressValue, { backgroundColor: palette.accent, width: `${progress * 100}%` }]} />
+                        </View>
+                      </View>
+                    ) : isNext ? (
+                      <Text style={[styles.nextLabel, { color: palette.accent }]}>下一档</Text>
                     ) : null}
                   </View>
                 </View>
@@ -222,61 +215,33 @@ export default function YangshipinGuideScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  dayStrip: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 12, gap: 8 },
-  dayTab: {
-    width: 82,
-    height: 64,
-    paddingHorizontal: 6,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-  },
-  dayLabel: { fontSize: 14, lineHeight: 20, fontWeight: '900' },
-  dayDate: { fontSize: 10, lineHeight: 15, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  scheduleHeader: {
-    marginBottom: 8,
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-  },
-  sectionEyebrow: { fontSize: 9, lineHeight: 13, fontWeight: '900', letterSpacing: 1.6 },
-  sectionTitle: { marginTop: 1, fontSize: 20, lineHeight: 26, fontWeight: '900', letterSpacing: -0.3 },
-  countBadge: { marginBottom: 2, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 },
-  countText: { fontSize: 10, lineHeight: 14, fontWeight: '700' },
-  listContent: { flexGrow: 1, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 40 },
-  listFooter: { height: 120 },
-  programmeCard: {
-    height: PROGRAMME_CARD_HEIGHT,
-    marginBottom: PROGRAMME_CARD_GAP,
-    paddingHorizontal: 14,
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  timeColumn: { width: 54 },
+  dayStrip: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 22 },
+  dayTab: { width: 46, height: 58, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 4 },
+  dayLabel: { fontSize: 13, lineHeight: 18, fontWeight: '800' },
+  dayDate: { marginTop: 1, fontSize: 10, lineHeight: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  dayIndicator: { width: 14, height: 3, marginTop: 7, borderRadius: 2 },
+  summaryRow: { height: 32, paddingHorizontal: 16, justifyContent: 'center' },
+  summaryText: { fontSize: 11, lineHeight: 15, fontWeight: '600' },
+  listContent: { flexGrow: 1, paddingHorizontal: 16, paddingTop: 2 },
+  listFooter: { height: 100 },
+  row: { height: ROW_HEIGHT, flexDirection: 'row' },
+  timeColumn: { width: 54, paddingTop: 2 },
   startTime: { fontSize: 16, lineHeight: 21, fontWeight: '900', fontVariant: ['tabular-nums'] },
-  endTime: { marginTop: 3, fontSize: 9, lineHeight: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  cardDivider: { width: StyleSheet.hairlineWidth, height: 36, marginHorizontal: 13 },
-  programmeText: { flex: 1, minWidth: 0 },
-  programmeTitle: { fontSize: 13, lineHeight: 18, fontWeight: '800' },
-  liveRow: { marginTop: 3, flexDirection: 'row', alignItems: 'center', gap: 5 },
-  liveDot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: '#FFFFFF' },
-  liveText: { color: '#FFFFFF', fontSize: 9, lineHeight: 13, fontWeight: '800', letterSpacing: 0.3 },
-  centerState: {
-    flex: 1,
-    minHeight: 220,
-    paddingHorizontal: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
+  endTime: { marginTop: 2, fontSize: 9, lineHeight: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  axisColumn: { width: 28, alignItems: 'center' },
+  axisLine: { position: 'absolute', top: 0, bottom: 0, left: 13.5, width: StyleSheet.hairlineWidth },
+  dot: { width: 7, height: 7, marginTop: 7, borderRadius: 3.5, borderWidth: 1 },
+  currentDot: { width: 15, height: 15, marginTop: 3, borderRadius: 7.5, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  currentDotCore: { width: 5, height: 5, borderRadius: 2.5 },
+  programmeText: { flex: 1, minWidth: 0, paddingTop: 1 },
+  programmeTitle: { fontSize: 14, lineHeight: 20, fontWeight: '700' },
+  liveMeta: { marginTop: 5, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  liveLabel: { fontSize: 9, lineHeight: 12, fontWeight: '800' },
+  progressTrack: { width: 58, height: 2, borderRadius: 1, overflow: 'hidden' },
+  progressValue: { height: 2 },
+  nextLabel: { marginTop: 3, fontSize: 9, lineHeight: 12, fontWeight: '800' },
+  centerState: { flex: 1, minHeight: 220, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center', gap: 10 },
   stateText: { textAlign: 'center', fontSize: 13, lineHeight: 19, fontWeight: '600' },
-  retryButton: { minHeight: 38, paddingHorizontal: 18, justifyContent: 'center' },
-  retryContent: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  retryButton: { flexDirection: 'row', alignItems: 'center', gap: 5, padding: 8 },
   retryText: { fontSize: 13, lineHeight: 18, fontWeight: '800' },
 });

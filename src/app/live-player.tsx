@@ -6,7 +6,6 @@ import {
   getYangshipinChannel,
   isYangshipinChannelUrl,
 } from '@/constants/yangshipin';
-import { resolveYangshipinChannel } from '@/services/yangshipin';
 import {
   fetchYangshipinProgrammes,
   getCurrentProgramme,
@@ -23,6 +22,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import { WebView } from 'react-native-webview';
 import { CalendarDays, ChevronLeft, Heart, List, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -43,18 +43,62 @@ import { liveFavoriteChannelKey } from '@/utils/live-favorite';
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const SIDE_PANEL_WIDTH = Math.min(SCREEN_WIDTH * 0.78, 360);
 const GUIDE_ROW_HEIGHT = 62;
+const OFFICIAL_DESKTOP_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const OFFICIAL_PLAYER_CSS = `
+html, body { margin: 0 !important; padding: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important; background: #000 !important; }
+#app, .tv-home, .tv-home-list, .tv, .tv-main, .tv-main-con, .tv-main-con-l { width: 100% !important; height: 100% !important; max-width: none !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
+.header, .tv-main-con-r, .tv-zhan { display: none !important; }
+.tv-main-con-l-vid { position: fixed !important; top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; z-index: 10 !important; }
+.tv-main-con-l-vid > div, [id^="vodbox"], .video-con { width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
+video { width: 100% !important; height: 100% !important; object-fit: contain !important; background: #000 !important; }
+`;
+const OFFICIAL_PLAYER_BOOTSTRAP = `
+(function () {
+  if (window.__movienightYangshipinBootstrap) return true;
+  window.__movienightYangshipinBootstrap = true;
+  var css = ${JSON.stringify(OFFICIAL_PLAYER_CSS)};
+  var notified = false;
+  function install() {
+    if (!document.getElementById('movienight-yangshipin-player')) {
+      var style = document.createElement('style');
+      style.id = 'movienight-yangshipin-player';
+      style.textContent = css;
+      (document.head || document.documentElement).appendChild(style);
+    }
+  }
+  function notifyWhenPlaying() {
+    install();
+    if (notified) return;
+    var video = document.querySelector('video');
+    if (!video) return;
+    var rect = video.getBoundingClientRect();
+    var fillsPlayer = rect.width >= window.innerWidth * 0.5 && rect.height >= window.innerHeight * 0.5;
+    var hasFrames = video.readyState >= 2 && video.currentTime > 0;
+    if (!fillsPlayer || !hasFrames) return;
+    notified = true;
+    if (window.ReactNativeWebView) {
+      window.ReactNativeWebView.postMessage('MOVIENIGHT_PLAYER_READY');
+    }
+  }
+  install();
+  document.addEventListener('DOMContentLoaded', install);
+  new MutationObserver(install).observe(document.documentElement || document, { childList: true, subtree: true });
+  setInterval(notifyWhenPlaying, 120);
+})();
+true;
+`;
 
 function firstParam(value?: string | string[]) {
   return Array.isArray(value) ? value[0] : value;
 }
 
-async function prepareLiveSource(url: string, force = false) {
-  if (!isYangshipinChannelUrl(url)) {
-    return { source: { uri: url } as VideoSource };
-  }
-  const resolved = await resolveYangshipinChannel(url, { force });
-  // 央视频 CDN 会用取流接口下发的 UID / User-Agent 校验分片请求，必须原样传给播放器。
-  return { source: { uri: resolved.url, headers: resolved.headers } as VideoSource };
+function prepareNativeLiveSource(url: string) {
+  return { source: { uri: url } as VideoSource };
+}
+
+function officialYangshipinPlayerUrl(channelUrl: string) {
+  const channel = getYangshipinChannel(channelUrl);
+  return channel ? `https://www.yangshipin.cn/tv/home?pid=${channel.livePid}` : '';
 }
 
 export default function LivePlayerScreen() {
@@ -88,6 +132,10 @@ export default function LivePlayerScreen() {
   const [retryNonce, setRetryNonce] = useState(0);
   const [currentUrl, setCurrentUrl] = useState(firstParam(params.url) ?? '');
   const [currentSource, setCurrentSource] = useState<VideoSource | null>(null);
+  const [webLoading, setWebLoading] = useState(true);
+  const [webPlayerReady, setWebPlayerReady] = useState(false);
+  const [webError, setWebError] = useState('');
+  const [webReloadNonce, setWebReloadNonce] = useState(0);
   const [reconnecting, setReconnecting] = useState(false);
   const [playbackFailed, setPlaybackFailed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -108,6 +156,9 @@ export default function LivePlayerScreen() {
   const retryCountRef = useRef(0);
   const libraryStreamsRef = useRef<IptvLibraryStream[]>([]);
   const libraryStreamIndexRef = useRef(0);
+  const officialChannel = getYangshipinChannel(currentUrl);
+  const useOfficialWebPlayer = Boolean(officialChannel);
+  const officialPlayerUrl = useOfficialWebPlayer ? officialYangshipinPlayerUrl(currentUrl) : '';
   // 每次加载/切台递增；异步结果返回时若代数已变化则丢弃。
   const loadGenRef = useRef(0);
   // 串行化 replaceAsync，保证最后发起的源最后生效。
@@ -219,6 +270,7 @@ export default function LivePlayerScreen() {
   useEffect(() => {
     const gen = ++loadGenRef.current;
     let cancelled = false;
+    let nativePlayback = true;
     const isStale = () => cancelled || gen !== loadGenRef.current;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 异步加载开始前置 loading，随后 await 换源
     setLoading(true);
@@ -231,14 +283,17 @@ export default function LivePlayerScreen() {
           libraryStreamIndexRef.current = 0;
           const channelUrl = firstParam(params.url) ?? '';
           if (!channelUrl) throw new Error('缺少播放地址');
-          const prepared = await prepareLiveSource(channelUrl);
-          if (isStale()) return;
-          await replaceSource(prepared.source);
-          if (!isStale()) {
+          const isOfficialWebChannel = Boolean(getYangshipinChannel(channelUrl));
+          if (isOfficialWebChannel) {
+            nativePlayback = false;
+            if (isStale()) return;
             setCurrentUrl(channelUrl);
             setChannelName(firstParam(params.name) ?? '直播');
             setChannelLogo(firstParam(params.logo) ?? '');
-            setCurrentSource(prepared.source);
+            setCurrentSource(null);
+            setWebError('');
+            setWebLoading(true);
+              setWebPlayerReady(false);
             retryCountRef.current = 0;
             const sourceId = Number(firstParam(params.sourceId));
             void addLiveWatchHistory({
@@ -251,6 +306,28 @@ export default function LivePlayerScreen() {
               sourceName: firstParam(params.sourceName) ?? '',
               logo: firstParam(params.logo) ?? '',
             });
+          } else {
+            const prepared = prepareNativeLiveSource(channelUrl);
+            if (isStale()) return;
+            await replaceSource(prepared.source);
+            if (!isStale()) {
+              setCurrentUrl(channelUrl);
+              setChannelName(firstParam(params.name) ?? '直播');
+              setChannelLogo(firstParam(params.logo) ?? '');
+              setCurrentSource(prepared.source);
+              retryCountRef.current = 0;
+              const sourceId = Number(firstParam(params.sourceId));
+              void addLiveWatchHistory({
+                kind: 'm3u',
+                channelId: null,
+                channelName: firstParam(params.name) ?? '直播',
+                channelUrl,
+                tvgId: firstParam(params.tvgId) ?? null,
+                sourceId: Number.isFinite(sourceId) && sourceId > 0 ? sourceId : null,
+                sourceName: firstParam(params.sourceName) ?? '',
+                logo: firstParam(params.logo) ?? '',
+              });
+            }
           }
         } else {
           const channelId = firstParam(params.channelId) ?? '';
@@ -291,7 +368,7 @@ export default function LivePlayerScreen() {
         }
 
         if (!isStale()) {
-          player.play();
+          if (nativePlayback) player.play();
           setLoading(false);
           setPlaybackFailed(false);
         }
@@ -309,7 +386,7 @@ export default function LivePlayerScreen() {
     };
   }, [addLiveWatchHistory, db, kind, params.channelId, params.name, params.logo, params.sourceId, params.sourceName, params.tvgId, params.url, player, replaceSource, retryNonce]);
 
-  const showLoading = loading || (!isPlaying && status !== 'error' && !errorMsg);
+  const showLoading = !useOfficialWebPlayer && (loading || (!isPlaying && status !== 'error' && !errorMsg));
 
   useEffect(() => {
     if (status !== 'error' || !currentSource || errorMsg) {
@@ -386,14 +463,8 @@ export default function LivePlayerScreen() {
     const timer = setTimeout(async () => {
       if (retryGen !== loadGenRef.current) return;
       try {
-        const refreshed = isYangshipinChannelUrl(currentUrl)
-          ? await prepareLiveSource(currentUrl, true)
-          : null;
+        await replaceSource(currentSource);
         if (retryGen !== loadGenRef.current) return;
-        const nextSource = refreshed?.source ?? currentSource;
-        await replaceSource(nextSource);
-        if (retryGen !== loadGenRef.current) return;
-        if (refreshed) setCurrentSource(refreshed.source);
         player.play();
       } catch (error) {
         console.warn('[LivePlayer] Retry failed:', error);
@@ -413,7 +484,32 @@ export default function LivePlayerScreen() {
     setErrorMsg('');
     const gen = ++loadGenRef.current;
     try {
-      const prepared = await prepareLiveSource(channel.url);
+      if (getYangshipinChannel(channel.url)) {
+        if (gen !== loadGenRef.current) return;
+        player.pause();
+        setCurrentUrl(channel.url);
+        setChannelName(channel.name);
+        setChannelLogo(channel.logo ?? '');
+        setCurrentSource(null);
+        setWebError('');
+        setWebLoading(true);
+        setWebReloadNonce((value) => value + 1);
+        setControlsVisible(true);
+        retryCountRef.current = 0;
+        const sourceId = Number(firstParam(params.sourceId));
+        void addLiveWatchHistory({
+          kind: 'm3u',
+          channelId: null,
+          channelName: channel.name,
+          channelUrl: channel.url,
+          tvgId: channel.tvgId ?? null,
+          sourceId: Number.isFinite(sourceId) && sourceId > 0 ? sourceId : null,
+          sourceName: firstParam(params.sourceName) ?? '',
+          logo: channel.logo ?? '',
+        });
+        return;
+      }
+      const prepared = prepareNativeLiveSource(channel.url);
       await replaceSource(prepared.source);
       if (gen !== loadGenRef.current) return;
       player.play();
@@ -446,18 +542,13 @@ export default function LivePlayerScreen() {
     setPlaybackFailed(false);
     setReconnecting(true);
     try {
-      const prepared = isYangshipinChannelUrl(currentUrl)
-        ? await prepareLiveSource(currentUrl, true)
-        : null;
-      const nextSource = prepared?.source ?? currentSource;
-      await replaceSource(nextSource);
-      if (prepared) setCurrentSource(prepared.source);
+      await replaceSource(currentSource);
       player.play();
     } catch (error) {
       console.warn('[LivePlayer] Manual retry failed:', error);
     }
     setReconnecting(false);
-  }, [currentSource, currentUrl, player, replaceSource]);
+  }, [currentSource, player, replaceSource]);
 
   const favoriteKind = kind === 'library' ? 'library' : 'm3u';
   const favoriteChannelId = favoriteKind === 'library'
@@ -501,13 +592,18 @@ export default function LivePlayerScreen() {
   const showControls = useCallback(() => {
     setControlsVisible(true);
     if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    if (useOfficialWebPlayer) return;
     controlsTimerRef.current = setTimeout(() => {
       setControlsVisible(false);
       controlsTimerRef.current = null;
     }, 5000);
-  }, []);
+  }, [useOfficialWebPlayer]);
 
   useEffect(() => {
+    if (useOfficialWebPlayer) {
+      if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+      return;
+    }
     // controlsVisible 初始即为 true，挂载时只需启动自动隐藏计时器。
     controlsTimerRef.current = setTimeout(() => {
       setControlsVisible(false);
@@ -516,7 +612,7 @@ export default function LivePlayerScreen() {
     return () => {
       if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
     };
-  }, [showControls]);
+  }, [showControls, useOfficialWebPlayer]);
 
   const handleBack = useCallback(() => {
     if (guideOpen) {
@@ -548,6 +644,7 @@ export default function LivePlayerScreen() {
   }, [currentUrl, guideDate, guideOpen, showControls]);
 
   const guideCurrentProgramme = getCurrentProgramme(guideProgrammes, guideNowMs);
+  const guideNextProgramme = guideProgrammes.find((programme) => programme.start > guideNowMs) ?? null;
   const guideCurrentIndex = guideCurrentProgramme
     ? guideProgrammes.findIndex((programme) => programme.start === guideCurrentProgramme.start)
     : -1;
@@ -556,7 +653,79 @@ export default function LivePlayerScreen() {
   return (
     <View style={styles.container}>
       <StatusBar hidden />
-      {!errorMsg ? (
+      {useOfficialWebPlayer ? (
+        <View style={styles.officialWebContainer}>
+          {officialPlayerUrl ? (
+            <WebView
+              key={`${currentUrl}-${webReloadNonce}`}
+              source={{ uri: officialPlayerUrl }}
+              userAgent={OFFICIAL_DESKTOP_USER_AGENT}
+              originWhitelist={['https://*', 'http://*', 'about:blank']}
+              javaScriptEnabled
+              domStorageEnabled
+              thirdPartyCookiesEnabled
+              sharedCookiesEnabled
+              mediaPlaybackRequiresUserAction={false}
+              allowsInlineMediaPlayback
+              allowsFullscreenVideo
+              mixedContentMode="always"
+              androidLayerType="hardware"
+              pointerEvents={drawerOpen || guideOpen ? 'none' : 'auto'}
+              scrollEnabled={false}
+              overScrollMode="never"
+              bounces={false}
+              setSupportMultipleWindows={false}
+              injectedJavaScript={OFFICIAL_PLAYER_BOOTSTRAP}
+              onLoadStart={() => {
+                setWebLoading(true);
+                setWebPlayerReady(false);
+                setWebError('');
+              }}
+              injectedJavaScriptBeforeContentLoaded={OFFICIAL_PLAYER_BOOTSTRAP}
+              onMessage={(event) => {
+                if (event.nativeEvent.data !== 'MOVIENIGHT_PLAYER_READY') return;
+                setWebPlayerReady(true);
+                setWebLoading(false);
+              }}
+              onError={(event) => {
+                setWebLoading(false);
+                setWebPlayerReady(false);
+                setWebError(event.nativeEvent.description || '官方播放器加载失败');
+              }}
+              onHttpError={(event) => {
+                if (event.nativeEvent.statusCode >= 400) {
+                  setWebLoading(false);
+                  setWebPlayerReady(false);
+                  setWebError(`官方播放器返回 HTTP ${event.nativeEvent.statusCode}`);
+                }
+              }}
+              style={[styles.officialWebView, !webPlayerReady && styles.officialWebViewHidden]}
+            />
+          ) : null}
+          {webLoading && !webError ? (
+            <View style={styles.webLoadingOverlay} pointerEvents="none">
+              <DotsLoading />
+              <Text style={styles.loadingText}>正在加载央视频官方播放器…</Text>
+            </View>
+          ) : null}
+          {webError ? (
+            <View style={styles.errorOverlay}>
+              <Text style={styles.errorText}>官方播放器加载失败</Text>
+              <Text style={styles.webErrorDetail}>{webError}</Text>
+              <Pressable
+                style={styles.retryButton}
+                onPress={() => {
+                  setWebError('');
+                  setWebLoading(true);
+                  setWebPlayerReady(false);
+                  setWebReloadNonce((value) => value + 1);
+                }}>
+                <Text style={styles.retryText}>重新加载</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      ) : !errorMsg ? (
         <VideoView
           player={player}
           nativeControls={false}
@@ -566,7 +735,7 @@ export default function LivePlayerScreen() {
         />
       ) : null}
 
-      <Pressable style={styles.tapOverlay} onPress={showControls} />
+      {!useOfficialWebPlayer ? <Pressable style={styles.tapOverlay} onPress={showControls} /> : null}
 
       {showLoading && !errorMsg ? (
         <View style={styles.loadingOverlay} pointerEvents="none">
@@ -707,11 +876,12 @@ export default function LivePlayerScreen() {
               <Pressable
                 key={day.dateKey}
                 onPress={() => setGuideDate(day.dateKey)}
-                style={[styles.guideDayTab, { backgroundColor: selected ? '#F4F1FA' : '#23252D' }]}>
-                <Text style={[styles.guideDayLabel, { color: selected ? '#17131F' : '#FFFFFF' }]}>{day.label}</Text>
-                <Text style={[styles.guideDayDate, { color: selected ? '#17131F' : 'rgba(255,255,255,0.5)' }]}>
+                style={styles.guideDayTab}>
+                <Text style={[styles.guideDayLabel, { color: selected ? palette.accent : day.isToday ? '#FFFFFF' : 'rgba(255,255,255,0.58)' }]}>{day.label}</Text>
+                <Text style={[styles.guideDayDate, { color: selected ? palette.accent : 'rgba(255,255,255,0.42)' }]}>
                   {day.dateKey.slice(4, 6)}/{day.dateKey.slice(6, 8)}
                 </Text>
+                <View style={[styles.guideDayIndicator, { backgroundColor: selected ? palette.accent : 'transparent' }]} />
               </Pressable>
             );
           })}
@@ -755,24 +925,42 @@ export default function LivePlayerScreen() {
             renderItem={({ item }) => {
               const current = guideSelectedDay.isToday && guideNowMs >= item.start && guideNowMs < item.stop;
               const finished = guideNowMs >= item.stop;
+              const isNext = guideSelectedDay.isToday && guideNextProgramme?.start === item.start;
+              const progress = current
+                ? Math.max(0, Math.min(1, (guideNowMs - item.start) / (item.stop - item.start)))
+                : 0;
+              const primaryColor = current ? palette.accent : finished ? 'rgba(255,255,255,0.38)' : 'rgba(255,255,255,0.92)';
               return (
-                <View style={[styles.guideRow, current && styles.guideRowCurrent]}>
-                  {current ? <View style={[styles.guideCurrentBar, { backgroundColor: palette.accent }]} /> : null}
-                  <Text style={[
-                    styles.guideRowTime,
-                    { color: current ? palette.accent : finished ? 'rgba(255,255,255,0.4)' : '#FFFFFF' },
-                  ]}>
-                    {formatShanghaiClock(item.start)}
-                    <Text style={styles.guideRowEnd}>{'\n'}{formatShanghaiClock(item.stop)} 结束</Text>
-                  </Text>
-                  <Text
-                    numberOfLines={2}
-                    style={[
-                      styles.guideRowTitle,
-                      { color: current ? '#FFFFFF' : finished ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.9)' },
-                    ]}>
-                    {item.title}
-                  </Text>
+                <View style={styles.guideRow}>
+                  <View style={styles.guideTimeColumn}>
+                    <Text style={[styles.guideRowTime, { color: primaryColor }]}>{formatShanghaiClock(item.start)}</Text>
+                    <Text style={[styles.guideRowEnd, { color: current ? palette.accent : 'rgba(255,255,255,0.38)' }]}>
+                      {formatShanghaiClock(item.stop)} 结束
+                    </Text>
+                  </View>
+                  <View style={styles.guideAxisColumn}>
+                    <View style={styles.guideAxisLine} />
+                    {current ? (
+                      <View style={[styles.guideCurrentDot, { borderColor: palette.accent }]}>
+                        <View style={[styles.guideCurrentDotCore, { backgroundColor: palette.accent }]} />
+                      </View>
+                    ) : (
+                      <View style={[styles.guideDot, { borderColor: isNext ? palette.accent : 'rgba(255,255,255,0.28)', backgroundColor: isNext ? palette.accent : '#111111' }]} />
+                    )}
+                  </View>
+                  <View style={styles.guideProgrammeText}>
+                    <Text numberOfLines={2} style={[styles.guideRowTitle, { color: primaryColor }]}>{item.title}</Text>
+                    {current ? (
+                      <View style={styles.guideLiveRow}>
+                        <Text style={[styles.guideLiveText, { color: palette.accent }]}>正在播出</Text>
+                        <View style={styles.guideProgressTrack}>
+                          <View style={[styles.guideProgressValue, { backgroundColor: palette.accent, width: `${progress * 100}%` }]} />
+                        </View>
+                      </View>
+                    ) : isNext ? (
+                      <Text style={[styles.guideNextText, { color: palette.accent }]}>下一档</Text>
+                    ) : null}
+                  </View>
                 </View>
               );
             }}
@@ -848,6 +1036,38 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#000',
+  },
+  officialWebContainer: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#000',
+  },
+  officialWebView: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  officialWebViewHidden: { opacity: 0 },
+  webLoadingOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#000',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+  },
+  webErrorDetail: {
+    maxWidth: 520,
+    color: 'rgba(255,255,255,0.6)',
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '500',
+    textAlign: 'center',
   },
   tapOverlay: {
     position: 'absolute',
@@ -1011,22 +1231,20 @@ const styles = StyleSheet.create({
   },
   guideHeaderText: { flex: 1, minWidth: 0 },
   guideChannel: { marginTop: 1, color: 'rgba(255,255,255,0.52)', fontSize: 10, lineHeight: 14, fontWeight: '600' },
-  guideDays: { paddingHorizontal: 12, paddingTop: 9, paddingBottom: 8, gap: 6 },
+  guideDays: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 5, gap: 18 },
   guideDayTab: {
-    width: 58,
-    height: 50,
-    paddingTop: 2,
-    paddingBottom: 8,
-    borderRadius: 11,
+    width: 40,
+    height: 54,
+    paddingTop: 4,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 1,
+    justifyContent: 'flex-start',
   },
-  guideDayLabel: { fontSize: 12, lineHeight: 16, fontWeight: '800' },
-  guideDayDate: { fontSize: 9, lineHeight: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  guideDayLabel: { textAlign: 'center', fontSize: 11, lineHeight: 15, fontWeight: '800' },
+  guideDayDate: { marginTop: 1, textAlign: 'center', fontSize: 9, lineHeight: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  guideDayIndicator: { width: 12, height: 2, marginTop: 5, borderRadius: 1 },
   guideSummary: {
-    minHeight: 34,
-    paddingHorizontal: 14,
+    minHeight: 30,
+    paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1049,28 +1267,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(255,255,255,0.08)',
   },
-  guideRowCurrent: { backgroundColor: 'rgba(255,255,255,0.075)' },
-  guideCurrentBar: {
-    position: 'absolute',
-    left: 0,
-    top: 9,
-    bottom: 9,
-    width: 3,
-    borderRadius: 2,
-  },
+  guideTimeColumn: { width: 54 },
   guideRowTime: {
-    width: 68,
     fontSize: 13,
     lineHeight: 17,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
-  guideRowEnd: { fontSize: 9, lineHeight: 13, fontWeight: '500', color: 'rgba(255,255,255,0.4)' },
-  guideRowTitle: { flex: 1, minWidth: 0, fontSize: 12, lineHeight: 17, fontWeight: '700' },
+  guideRowEnd: { marginTop: 2, fontSize: 9, lineHeight: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  guideAxisColumn: { width: 24, height: '100%', alignItems: 'center', justifyContent: 'center' },
+  guideAxisLine: { position: 'absolute', top: 0, bottom: 0, left: 11.5, width: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.12)' },
+  guideCurrentDot: { width: 13, height: 13, borderRadius: 6.5, borderWidth: 1.5, backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center' },
+  guideCurrentDotCore: { width: 4, height: 4, borderRadius: 2 },
+  guideDot: { width: 6, height: 6, borderRadius: 3, borderWidth: 1 },
+  guideProgrammeText: { flex: 1, minWidth: 0, marginLeft: 8 },
+  guideRowTitle: { fontSize: 12, lineHeight: 17, fontWeight: '700' },
+  guideLiveRow: { marginTop: 3, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  guideLiveText: { fontSize: 8, lineHeight: 11, fontWeight: '800' },
+  guideProgressTrack: { width: 44, height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' },
+  guideProgressValue: { height: 2 },
+  guideNextText: { marginTop: 3, fontSize: 8, lineHeight: 11, fontWeight: '800' },
   drawerHeader: {
     height: 56,
     paddingHorizontal: 16,

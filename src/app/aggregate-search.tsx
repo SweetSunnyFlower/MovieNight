@@ -138,7 +138,6 @@ export default function AggregateSearchScreen() {
     if (!initialKeyword || sitesHydrating) return;
     if (autoSearchedKeywordRef.current === initialKeyword) return;
     autoSearchedKeywordRef.current = initialKeyword;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- auto-run search for route keyword; fetch sets loading before awaiting
     void doAggregateSearch(initialKeyword);
   }, [doAggregateSearch, initialKeyword, sitesHydrating]);
 
@@ -178,7 +177,7 @@ export default function AggregateSearchScreen() {
 
   const renderContent = () => {
     if (loading && results.length === 0) {
-      return <PosterGridSkeleton contentContainerStyle={styles.listContent} />;
+      return <PosterGridSkeleton contentContainerStyle={styles.listContent} inset />;
     }
 
     if (results.length > 0) {
@@ -201,8 +200,8 @@ export default function AggregateSearchScreen() {
 
     return (
       <CenterState
-        title={searched ? `未找到「${keyword.trim()}」` : '输入片名、演员或关键词'}
-        hint={searched ? statusText : '将在所有站点中同时搜索'}
+        title={!keyword.trim() ? '缺少搜索关键词' : searched ? `未找到「${keyword.trim()}」` : '准备搜索全部站点'}
+        hint={!keyword.trim() ? '请返回搜索页重新输入关键词' : searched ? statusText : '将在所有站点中同时搜索'}
         palette={palette}
       />
     );
@@ -217,6 +216,9 @@ export default function AggregateSearchScreen() {
           onSubmit={handleSubmit}
           placeholder="全站点搜索电影、剧集、演员"
           autoFocus={!initialKeyword}
+          secondaryActionLabel="全站点搜索"
+          onSecondaryAction={handleSubmit}
+          rounded
         />
         <Text style={[styles.siteText, { color: palette.secondaryText }]} numberOfLines={1}>{statusText}</Text>
       </View>
@@ -238,7 +240,7 @@ const AggregateResultCard = memo(function AggregateResultCard({
   const handlePress = useCallback(() => onPress(item), [item, onPress]);
   const badge = useMemo(() => <SourceBadge name={item.site.name} />, [item.site.name]);
   return (
-    <VodCard vod={item.vod} baseUrl={item.site.url} onPress={handlePress} index={index} topRight={badge} />
+    <VodCard vod={item.vod} baseUrl={item.site.url} onPress={handlePress} index={index} topRight={badge} inset />
   );
 });
 
@@ -294,6 +296,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   listContent: {
+    paddingHorizontal: 16,
     paddingTop: 1,
     paddingBottom: 136,
   },

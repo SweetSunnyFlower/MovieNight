@@ -7,6 +7,7 @@ import {
   yangshipinChannelUrl,
 } from '@/constants/yangshipin';
 import { useUserData } from '@/context/user-data-context';
+import { useSpace } from '@/context/space-context';
 import { useScreenPalette } from '@/hooks/use-theme';
 import type { IptvChannel } from '@/models/iptv';
 import type { LiveWatchHistoryRecord } from '@/models/user-data';
@@ -30,39 +31,27 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
-  Easing,
-  FlatList,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { WebView } from 'react-native-webview';
 
-type TvTab = 'cctv' | 'satellite';
+const HERO_HEIGHT = 276;
+const HERO_GAP = 12;
 
-const TAB_ITEMS: { key: TvTab; label: string; shortLabel: string }[] = [
-  { key: 'cctv', label: 'CCTV', shortLabel: '央视' },
-  { key: 'satellite', label: '卫视', shortLabel: '省级卫视' },
-];
-const DIAL_CARD_WIDTH = 104;
-const DIAL_CARD_GAP = 10;
-
-function toIptvChannel(group: '央视' | '卫视'): IptvChannel[] {
-  return YANGSHIPIN_CHANNELS.filter((channel) => channel.group === group).map((channel) => ({
+const ALL_CHANNELS: IptvChannel[] = YANGSHIPIN_CHANNELS.map((channel) => ({
     name: channel.name,
     url: yangshipinChannelUrl(channel.id),
     group: channel.group,
     tvgId: channel.tvgId,
   }));
-}
-
-const CHANNELS_BY_TAB: Record<TvTab, IptvChannel[]> = {
-  cctv: toIptvChannel('央视'),
-  satellite: toIptvChannel('卫视'),
-};
 
 function sourceUrlForChannel(channelUrl: string) {
   return getYangshipinChannel(channelUrl)?.group === '卫视'
@@ -83,41 +72,80 @@ function formatBeijingTime(timestampMs: number) {
   return `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}`;
 }
 
-function filterChannels(tab: TvTab, value: string) {
+function filterChannels(value: string) {
   const keyword = value.trim().toLowerCase();
-  const source = CHANNELS_BY_TAB[tab];
-  if (!keyword) return source;
-  return source.filter((channel) => channel.name.toLowerCase().includes(keyword));
+  if (!keyword) return ALL_CHANNELS;
+  return ALL_CHANNELS.filter((channel) => channel.name.toLowerCase().includes(keyword));
 }
 
 export default function TvScreen() {
+  const { isHidden } = useSpace();
+  return isHidden ? <HiddenSpaceTvWebView /> : <NormalTvScreen />;
+}
+
+function HiddenSpaceTvWebView() {
+  const insets = useSafeAreaInsets();
+  const palette = useScreenPalette();
+
+  return (
+    <View style={[styles.hiddenWebContainer, { paddingTop: insets.top, backgroundColor: palette.background }]}>
+      <WebView
+        source={{ uri: 'https://zh.stripchat.com/' }}
+        style={styles.hiddenWebView}
+        containerStyle={styles.hiddenWebView}
+        originWhitelist={['https://*', 'about:blank']}
+        javaScriptEnabled
+        domStorageEnabled
+        thirdPartyCookiesEnabled
+        sharedCookiesEnabled
+        mediaPlaybackRequiresUserAction={false}
+        allowsInlineMediaPlayback
+        allowsFullscreenVideo
+        mixedContentMode="always"
+        androidLayerType="hardware"
+        setSupportMultipleWindows={false}
+        javaScriptCanOpenWindowsAutomatically={false}
+        bounces={false}
+        overScrollMode="never"
+        onShouldStartLoadWithRequest={(request) => {
+          if (request.url === 'about:blank') return true;
+          try {
+            const host = new URL(request.url).hostname.toLowerCase();
+            return host === 'stripchat.com' || host.endsWith('.stripchat.com');
+          } catch {
+            return false;
+          }
+        }}
+      />
+    </View>
+  );
+}
+
+function NormalTvScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const palette = useScreenPalette();
+  const { width: windowWidth } = useWindowDimensions();
+  const heroCardWidth = Math.max(280, windowWidth - 32);
+  const carouselInset = Math.max(0, (windowWidth - heroCardWidth) / 2);
+  const snapInterval = heroCardWidth + HERO_GAP;
   const { isLiveFavorite, toggleLiveFavorite, liveWatchHistory, clearLiveWatchHistory } = useUserData();
-  const [tab, setTab] = useState<TvTab>('cctv');
   const [query, setQuery] = useState('');
-  const [selectedUrl, setSelectedUrl] = useState(CHANNELS_BY_TAB.cctv[0].url);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [selectedUrl, setSelectedUrl] = useState(ALL_CHANNELS[0].url);
   const [programmesByChannel, setProgrammesByChannel] = useState<Record<string, YangshipinProgramme[]>>({});
   const [guideLoading, setGuideLoading] = useState(true);
   const [guideError, setGuideError] = useState('');
   const [guideRetryNonce, setGuideRetryNonce] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const guideRequestRef = useRef(0);
-  const [heroReveal] = useState(() => new Animated.Value(1));
+  const programmeRequestsRef = useRef<Set<string>>(new Set());
+  const programmesByChannelRef = useRef<Record<string, YangshipinProgramme[]>>({});
+  const [carouselX] = useState(() => new Animated.Value(0));
   const [pulse] = useState(() => new Animated.Value(0.35));
 
-  const channels = useMemo(() => filterChannels(tab, query), [query, tab]);
+  const channels = useMemo(() => filterChannels(query), [query]);
   const selectedChannel = channels.find((channel) => channel.url === selectedUrl) ?? channels[0] ?? null;
-  const programmes = useMemo(
-    () => (selectedChannel ? (programmesByChannel[selectedChannel.url] ?? []) : []),
-    [programmesByChannel, selectedChannel]
-  );
-  const currentProgramme = useMemo(() => getCurrentProgramme(programmes, nowMs), [nowMs, programmes]);
-  const nextProgramme = useMemo(
-    () => programmes.find((programme) => programme.start > nowMs) ?? null,
-    [nowMs, programmes]
-  );
   const recentChannels = useMemo(
     () => liveWatchHistory.filter((item) => isYangshipinChannelUrl(item.channelUrl)).slice(0, 8),
     [liveWatchHistory]
@@ -129,6 +157,10 @@ export default function TvScreen() {
   }, []);
 
   useEffect(() => {
+    programmesByChannelRef.current = programmesByChannel;
+  }, [programmesByChannel]);
+
+  useEffect(() => {
     const animation = Animated.loop(Animated.sequence([
       Animated.timing(pulse, { toValue: 1, duration: 700, useNativeDriver: true }),
       Animated.timing(pulse, { toValue: 0.35, duration: 700, useNativeDriver: true }),
@@ -138,54 +170,105 @@ export default function TvScreen() {
   }, [pulse]);
 
   useEffect(() => {
-    heroReveal.setValue(0);
-    Animated.timing(heroReveal, {
-      toValue: 1,
-      duration: 280,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [heroReveal, selectedChannel?.url]);
-
-  useEffect(() => {
     if (!selectedChannel) return;
     const requestId = ++guideRequestRef.current;
-    const controller = new AbortController();
-    // 切台时立即展示节目单加载态，上一次请求结果由 requestId 丢弃。
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setGuideLoading(true);
+    const selectedMissing = programmesByChannelRef.current[selectedChannel.url] === undefined;
+    // 切台时只有尚未预取到数据的频道才进入加载态；后台预取结果直接写入缓存。
+    setGuideLoading(selectedMissing);
     setGuideError('');
-    void fetchYangshipinProgrammes(selectedChannel.url, getShanghaiDateKey(Date.now()), {
-      signal: controller.signal,
-    }).then((programmes) => {
-      if (requestId !== guideRequestRef.current) return;
-      setProgrammesByChannel((previous) => ({ ...previous, [selectedChannel.url]: programmes }));
-    }).catch((reason) => {
-      if (requestId !== guideRequestRef.current) return;
-      if (reason instanceof Error && reason.name === 'AbortError') return;
-      setGuideError(reason instanceof Error ? reason.message : '节目单加载失败');
-    }).finally(() => {
-      if (requestId === guideRequestRef.current) setGuideLoading(false);
-    });
-    return () => controller.abort();
-  }, [guideRetryNonce, selectedChannel]);
-
-  const switchTab = useCallback((nextTab: TvTab) => {
-    if (nextTab === tab) return;
-    setTab(nextTab);
-    setQuery('');
-    setSelectedUrl(CHANNELS_BY_TAB[nextTab][0].url);
-  }, [tab]);
+    const start = Math.max(0, activeIndex - 2);
+    const end = Math.min(channels.length, activeIndex + 3);
+    for (const channel of channels.slice(start, end)) {
+      if (programmesByChannelRef.current[channel.url] !== undefined) continue;
+      if (programmeRequestsRef.current.has(channel.url)) continue;
+      programmeRequestsRef.current.add(channel.url);
+      void fetchYangshipinProgrammes(channel.url, getShanghaiDateKey(Date.now()))
+        .then((programmes) => {
+          programmesByChannelRef.current[channel.url] = programmes;
+          setProgrammesByChannel((previous) => ({ ...previous, [channel.url]: programmes }));
+          if (channel.url === selectedChannel.url && requestId === guideRequestRef.current) {
+            setGuideLoading(false);
+          }
+        })
+        .catch((reason) => {
+          if (channel.url === selectedChannel.url && requestId === guideRequestRef.current) {
+            if (reason instanceof Error && reason.name === 'AbortError') return;
+            setGuideError(reason instanceof Error ? reason.message : '节目单加载失败');
+            setGuideLoading(false);
+          }
+        })
+        .finally(() => {
+          programmeRequestsRef.current.delete(channel.url);
+        });
+    }
+  }, [activeIndex, channels, guideRetryNonce, selectedChannel]);
 
   const changeQuery = useCallback((value: string) => {
+    carouselX.stopAnimation();
+    carouselX.setValue(0);
+    setActiveIndex(0);
     setQuery(value);
-    const nextChannels = filterChannels(tab, value);
-    if (selectedChannel && nextChannels.some((channel) => channel.url === selectedChannel.url)) return;
+    const nextChannels = filterChannels(value);
     setSelectedUrl(nextChannels[0]?.url ?? '');
-  }, [selectedChannel, tab]);
+  }, [carouselX]);
+
+  const panResponder = useMemo(() => {
+    const dragState = { start: 0, value: 0 };
+    const settle = (requestedIndex: number) => {
+      const target = Math.max(0, Math.min(channels.length - 1, requestedIndex));
+      const targetOffset = target * snapInterval;
+      dragState.value = targetOffset;
+      setActiveIndex(target);
+      const channel = channels[target];
+      if (channel) setSelectedUrl(channel.url);
+      Animated.spring(carouselX, {
+        toValue: targetOffset,
+        stiffness: 190,
+        damping: 24,
+        mass: 0.9,
+        overshootClamping: true,
+        useNativeDriver: true,
+      }).start();
+    };
+
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 6
+        && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.15,
+      onMoveShouldSetPanResponderCapture: (_, gesture) => Math.abs(gesture.dx) > 6
+        && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.15,
+      onPanResponderGrant: () => {
+        dragState.start = dragState.value;
+        carouselX.stopAnimation((value) => {
+          dragState.start = value;
+          dragState.value = value;
+        });
+      },
+      onPanResponderMove: (_, gesture) => {
+        const minimum = 0;
+        const maximum = Math.max(0, (channels.length - 1) * snapInterval);
+        // carouselX 表示内容向右滚过的距离，轨道本身取反平移，因此这里要减去手势位移。
+        let value = dragState.start - gesture.dx * 0.9;
+        if (value < minimum) value = minimum + (value - minimum) * 0.25;
+        if (value > maximum) value = maximum + (value - maximum) * 0.25;
+        dragState.value = value;
+        carouselX.setValue(value);
+      },
+      onPanResponderRelease: (_, gesture) => {
+        const current = activeIndex;
+        const shouldSwitch = Math.abs(gesture.dx) > snapInterval * 0.18 || Math.abs(gesture.vx) > 0.32;
+        const direction = gesture.dx < 0 ? 1 : -1;
+        settle(shouldSwitch ? current + direction : current);
+      },
+      onPanResponderTerminate: () => settle(activeIndex),
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
+    });
+  }, [activeIndex, carouselX, channels, snapInterval]);
 
   const refreshGuide = useCallback(() => {
     clearYangshipinProgrammeCache();
+    programmeRequestsRef.current.clear();
+    programmesByChannelRef.current = {};
     setProgrammesByChannel({});
     setNowMs(Date.now());
     setGuideRetryNonce((value) => value + 1);
@@ -229,10 +312,131 @@ export default function TvScreen() {
     });
   }, [router]);
 
-  const selectedFavorite = selectedChannel ? isLiveFavorite('m3u', selectedChannel.url) : false;
-  const progress = currentProgramme
-    ? Math.max(0, Math.min(1, (nowMs - currentProgramme.start) / (currentProgramme.stop - currentProgramme.start)))
-    : 0;
+  const renderStageFace = (channel: IptvChannel) => {
+    const channelProgrammes = programmesByChannel[channel.url] ?? [];
+    const current = getCurrentProgramme(channelProgrammes, nowMs);
+    const next = channelProgrammes.find((programme) => programme.start > nowMs) ?? null;
+    const favorite = isLiveFavorite('m3u', channel.url);
+    const isSelected = channel.url === selectedUrl;
+    const progress = current
+      ? Math.max(0, Math.min(1, (nowMs - current.start) / (current.stop - current.start)))
+      : 0;
+
+    return (
+      <LinearGradient
+        colors={['#20232B', '#101217', '#08090C']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.hero}>
+        <View style={[styles.heroGlow, { borderColor: palette.accent }]} />
+        <Text style={styles.heroWatermark} numberOfLines={1}>{channel.tvgId}</Text>
+
+        <View style={styles.heroTopRow}>
+          <View style={styles.onAirChip}>
+            <Animated.View style={[styles.onAirDot, { opacity: pulse }]} />
+            <Text style={styles.onAirText}>直播中</Text>
+          </View>
+          <View style={styles.heroActions}>
+            <Pressable
+              onPress={() => {
+                void toggleLiveFavorite({
+                  kind: 'm3u',
+                  channelId: null,
+                  channelName: channel.name,
+                  channelUrl: channel.url,
+                  sourceId: null,
+                  sourceName: '央视频',
+                  logo: '',
+                });
+              }}
+              style={styles.heroIconButton}
+              hitSlop={6}
+              accessibilityLabel={favorite ? '取消收藏' : '收藏频道'}>
+              <Heart size={19} color="#FFFFFF" fill={favorite ? '#FFFFFF' : 'transparent'} strokeWidth={1.9} />
+            </Pressable>
+            <Pressable
+              onPress={() => openGuide(channel)}
+              style={styles.guideButton}
+              hitSlop={6}
+              accessibilityLabel="查看完整节目单">
+              <CalendarDays size={17} color="#FFFFFF" strokeWidth={1.9} />
+              <Text style={styles.guideButtonText}>节目单</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.heroChannelRow}>
+          <View style={[styles.heroBadge, { backgroundColor: palette.accent }]}>
+            <Text style={styles.heroBadgeText}>{channelBadge(channel)}</Text>
+          </View>
+          <View style={styles.heroChannelText}>
+            <Text style={styles.heroChannelName} numberOfLines={1}>{channel.name}</Text>
+            <Text style={styles.heroChannelMeta}>央视频 · {channel.group} · 高清直播</Text>
+          </View>
+        </View>
+
+        <View style={styles.programmePanel}>
+          {isSelected && guideError && channelProgrammes.length === 0 ? (
+            <View>
+              <Text style={styles.programmeEyebrow}>节目单暂时不可用</Text>
+              <Text style={styles.programmeFallback}>仍可继续观看直播</Text>
+            </View>
+          ) : channelProgrammes.length === 0
+            && programmesByChannel[channel.url] === undefined
+            && (!isSelected || guideLoading) ? (
+            <View>
+              <Text style={styles.programmeEyebrow}>正在获取节目单</Text>
+              <View style={styles.loadingLineWide} />
+              <View style={styles.loadingLineShort} />
+            </View>
+          ) : current || next ? (
+            <View>
+              <View style={styles.programmeTitleRow}>
+                <Text style={styles.programmeEyebrow}>{current ? '正在播出' : '即将播出'}</Text>
+                <Text style={styles.programmeTime}>
+                  {formatBeijingTime((current ?? next)!.start)} - {formatBeijingTime((current ?? next)!.stop)}
+                </Text>
+              </View>
+              <Text style={styles.programmeTitle} numberOfLines={2}>{(current ?? next)!.title}</Text>
+              {current ? (
+                <View style={styles.heroProgressTrack}>
+                  <View style={[styles.heroProgressValue, { backgroundColor: palette.accent, width: `${progress * 100}%` }]} />
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            <View>
+              <Text style={styles.programmeEyebrow}>今日节目</Text>
+              <Text style={styles.programmeFallback}>当天暂无节目单</Text>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.heroFooter}>
+          <View style={styles.nextBlock}>
+            <Text style={styles.nextLabel}>下一档</Text>
+            <Text style={styles.nextTitle} numberOfLines={2}>
+              {next ? `${formatBeijingTime(next.start)} ${next.title}` : '今天节目已结束'}
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => openChannel(channel)}
+            style={({ pressed }) => [styles.playButton, { backgroundColor: palette.accent }, pressed && { opacity: 0.78 }]}>
+            <Play size={18} color="#FFFFFF" fill="#FFFFFF" strokeWidth={1.5} />
+            <Text style={styles.playButtonText}>观看直播</Text>
+          </Pressable>
+        </View>
+      </LinearGradient>
+    );
+  };
+
+  const safeActiveIndex = Math.min(activeIndex, Math.max(0, channels.length - 1));
+  const renderStart = Math.max(0, safeActiveIndex - 2);
+  const renderEnd = Math.min(channels.length - 1, safeActiveIndex + 2);
+  const renderedChannels = channels.slice(renderStart, renderEnd + 1).map((channel, offset) => ({
+    channel,
+    index: renderStart + offset,
+  }));
 
   return (
     <View style={[styles.container, { backgroundColor: palette.background }]}>
@@ -253,30 +457,13 @@ export default function TvScreen() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent} bounces={false}>
-        <View style={[styles.categoryTrack, { backgroundColor: palette.segmentBackground }]}>
-          {TAB_ITEMS.map((item) => {
-            const selected = item.key === tab;
-            return (
-              <Pressable
-                key={item.key}
-                onPress={() => switchTab(item.key)}
-                style={[styles.categoryButton, selected && { backgroundColor: palette.text }]}>
-                <Text style={[styles.categoryLabel, { color: selected ? palette.inverseText : palette.text }]}>{item.label}</Text>
-                <Text style={[styles.categoryMeta, { color: selected ? palette.inverseText : palette.secondaryText }]}>
-                  {item.shortLabel} · {CHANNELS_BY_TAB[item.key].length} 台
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
         <View style={[styles.searchWrap, { backgroundColor: palette.segmentBackground }]}>
           <Search size={17} color={palette.secondaryText} strokeWidth={1.9} />
           <TextInput
             style={[styles.searchInput, { color: palette.text }]}
             value={query}
             onChangeText={changeQuery}
-            placeholder={tab === 'cctv' ? '搜索 CCTV 频道' : '搜索卫视频道'}
+            placeholder="搜索 CCTV、卫视或频道名"
             placeholderTextColor={palette.secondaryText}
             autoCapitalize="none"
             autoCorrect={false}
@@ -288,179 +475,77 @@ export default function TvScreen() {
           ) : null}
         </View>
 
-        {selectedChannel ? (
-          <Animated.View
-            style={{
-              opacity: heroReveal,
-              transform: [{ translateY: heroReveal.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
-            }}>
-            <LinearGradient
-              colors={['#20232B', '#101217', '#08090C']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.hero}>
-              <View style={[styles.heroGlow, { borderColor: palette.accent }]} />
-              <Text style={styles.heroWatermark} numberOfLines={1}>{selectedChannel.tvgId}</Text>
-
-              <View style={styles.heroTopRow}>
-                <View style={styles.onAirChip}>
-                  <Animated.View style={[styles.onAirDot, { opacity: pulse }]} />
-                  <Text style={styles.onAirText}>直播中</Text>
-                </View>
-                <View style={styles.heroActions}>
-                  <Pressable
-                    onPress={() => {
-                      void toggleLiveFavorite({
-                        kind: 'm3u',
-                        channelId: null,
-                        channelName: selectedChannel.name,
-                        channelUrl: selectedChannel.url,
-                        sourceId: null,
-                        sourceName: '央视频',
-                        logo: '',
-                      });
-                    }}
-                    style={styles.heroIconButton}
-                    hitSlop={6}
-                    accessibilityLabel={selectedFavorite ? '取消收藏' : '收藏频道'}>
-                    <Heart
-                      size={19}
-                      color="#FFFFFF"
-                      fill={selectedFavorite ? '#FFFFFF' : 'transparent'}
-                      strokeWidth={1.9}
-                    />
-                  </Pressable>
-                  <Pressable
-                    onPress={() => openGuide(selectedChannel)}
-                    style={styles.guideButton}
-                    hitSlop={6}
-                    accessibilityLabel="查看完整节目单">
-                    <CalendarDays size={17} color="#FFFFFF" strokeWidth={1.9} />
-                    <Text style={styles.guideButtonText}>节目单</Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              <View style={styles.heroChannelRow}>
-                <View style={[styles.heroBadge, { backgroundColor: palette.accent }]}>
-                  <Text style={styles.heroBadgeText}>{channelBadge(selectedChannel)}</Text>
-                </View>
-                <View style={styles.heroChannelText}>
-                  <Text style={styles.heroChannelName} numberOfLines={1}>{selectedChannel.name}</Text>
-                  <Text style={styles.heroChannelMeta}>央视频 · {selectedChannel.group} · 高清直播</Text>
-                </View>
-              </View>
-
-              <View style={styles.programmePanel}>
-                {guideLoading && programmes.length === 0 ? (
-                  <View>
-                    <Text style={styles.programmeEyebrow}>正在获取节目单</Text>
-                    <View style={styles.loadingLineWide} />
-                    <View style={styles.loadingLineShort} />
-                  </View>
-                ) : guideError && programmes.length === 0 ? (
-                  <View>
-                    <Text style={styles.programmeEyebrow}>节目单暂时不可用</Text>
-                    <Text style={styles.programmeFallback}>仍可继续观看直播</Text>
-                  </View>
-                ) : currentProgramme || nextProgramme ? (
-                  <View>
-                    <View style={styles.programmeTitleRow}>
-                      <Text style={styles.programmeEyebrow}>{currentProgramme ? '正在播出' : '即将播出'}</Text>
-                      {(currentProgramme ?? nextProgramme) ? (
-                        <Text style={styles.programmeTime}>
-                          {formatBeijingTime((currentProgramme ?? nextProgramme)!.start)} - {formatBeijingTime((currentProgramme ?? nextProgramme)!.stop)}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <Text style={styles.programmeTitle} numberOfLines={2}>
-                      {(currentProgramme ?? nextProgramme)!.title}
-                    </Text>
-                    {currentProgramme ? (
-                      <View style={styles.heroProgressTrack}>
-                        <View style={[styles.heroProgressValue, { backgroundColor: palette.accent, width: `${progress * 100}%` }]} />
-                      </View>
-                    ) : null}
-                  </View>
-                ) : (
-                  <View>
-                    <Text style={styles.programmeEyebrow}>今日节目</Text>
-                    <Text style={styles.programmeFallback}>当天暂无节目单</Text>
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.heroFooter}>
-                <View style={styles.nextBlock}>
-                  <Text style={styles.nextLabel}>下一档</Text>
-                  <Text style={styles.nextTitle} numberOfLines={2}>
-                    {nextProgramme ? `${formatBeijingTime(nextProgramme.start)} ${nextProgramme.title}` : '今天节目已结束'}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={() => openChannel(selectedChannel)}
-                  style={({ pressed }) => [styles.playButton, { backgroundColor: palette.accent }, pressed && { opacity: 0.78 }]}>
-                  <Play size={18} color="#FFFFFF" fill="#FFFFFF" strokeWidth={1.5} />
-                  <Text style={styles.playButtonText}>观看直播</Text>
-                </Pressable>
-              </View>
-            </LinearGradient>
-          </Animated.View>
+        {channels.length > 0 ? (
+          <View style={styles.carouselViewport} {...panResponder.panHandlers}>
+            <Animated.View
+              style={[
+                styles.carouselTrack,
+                {
+                  paddingLeft: carouselInset,
+                  transform: [
+                    {
+                      translateX: Animated.add(
+                        Animated.multiply(carouselX, -1),
+                        renderStart * snapInterval
+                      ),
+                    },
+                  ],
+                },
+              ]}>
+              {renderedChannels.map(({ channel, index }) => {
+                const position = index * snapInterval;
+                return (
+                  <Animated.View
+                    key={channel.url}
+                    style={[
+                      styles.carouselCard,
+                      {
+                        width: heroCardWidth,
+                        marginRight: HERO_GAP,
+                        opacity: carouselX.interpolate({
+                          inputRange: [position - snapInterval, position, position + snapInterval],
+                          outputRange: [0.5, 1, 0.5],
+                          extrapolate: 'clamp',
+                        }),
+                        transform: [
+                          { perspective: 900 },
+                          {
+                            rotateY: carouselX.interpolate({
+                              inputRange: [position - snapInterval, position, position + snapInterval],
+                              outputRange: ['28deg', '0deg', '-28deg'],
+                              extrapolate: 'clamp',
+                            }),
+                          },
+                          {
+                            scale: carouselX.interpolate({
+                              inputRange: [position - snapInterval, position, position + snapInterval],
+                              outputRange: [0.9, 1, 0.9],
+                              extrapolate: 'clamp',
+                            }),
+                          },
+                          {
+                            translateY: carouselX.interpolate({
+                              inputRange: [position - snapInterval, position, position + snapInterval],
+                              outputRange: [10, 0, 10],
+                              extrapolate: 'clamp',
+                            }),
+                          },
+                        ],
+                      },
+                    ]}>
+                    {renderStageFace(channel)}
+                  </Animated.View>
+                );
+              })}
+            </Animated.View>
+          </View>
         ) : (
           <View style={[styles.emptyHero, { backgroundColor: palette.segmentBackground }]}>
             <Search size={28} color={palette.secondaryText} strokeWidth={1.6} />
             <Text style={[styles.emptyTitle, { color: palette.text }]}>没有找到这个频道</Text>
-            <Text style={[styles.emptyMeta, { color: palette.secondaryText }]}>换个关键词，或清空搜索继续拨台</Text>
+            <Text style={[styles.emptyMeta, { color: palette.secondaryText }]}>试试 CCTV 频道号或卫视名称</Text>
           </View>
         )}
-
-        {channels.length > 0 ? (
-          <>
-            <View style={styles.sectionHeader}>
-              <View>
-                <Text style={[styles.sectionEyebrow, { color: palette.accent }]}>CHANNEL DIAL</Text>
-                <Text style={[styles.sectionTitle, { color: palette.text }]}>频道旋钮</Text>
-              </View>
-              <Text style={[styles.sectionCount, { color: palette.secondaryText }]}>{channels.length} 个频道</Text>
-            </View>
-            <FlatList
-              horizontal
-              data={channels}
-              keyExtractor={(item) => item.url}
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.dialContent}
-              decelerationRate="fast"
-              renderItem={({ item, index }) => {
-                const selected = item.url === selectedChannel?.url;
-                return (
-                  <Pressable
-                    onPress={() => setSelectedUrl(item.url)}
-                    style={[
-                      styles.dialCard,
-                      {
-                        backgroundColor: selected ? palette.text : palette.segmentBackground,
-                        borderColor: selected ? palette.accent : 'transparent',
-                      },
-                      selected && styles.dialCardSelected,
-                    ]}>
-                    <View style={styles.dialTopRow}>
-                      <Text style={[styles.dialNumber, { color: selected ? palette.inverseText : palette.secondaryText }]}>
-                        {String(index + 1).padStart(2, '0')}
-                      </Text>
-                      {selected ? <View style={[styles.dialLiveDot, { backgroundColor: palette.accent }]} /> : null}
-                    </View>
-                    <Text style={[styles.dialBadge, { color: selected ? palette.inverseText : palette.text }]}>
-                      {channelBadge(item)}
-                    </Text>
-                    <Text style={[styles.dialName, { color: selected ? palette.inverseText : palette.text }]} numberOfLines={2}>
-                      {item.name}
-                    </Text>
-                  </Pressable>
-                );
-              }}
-            />
-          </>
-        ) : null}
 
         {recentChannels.length > 0 ? (
           <View style={styles.recentBlock}>
@@ -489,6 +574,8 @@ export default function TvScreen() {
 }
 
 const styles = StyleSheet.create({
+  hiddenWebContainer: { flex: 1 },
+  hiddenWebView: { flex: 1, backgroundColor: 'transparent' },
   container: { flex: 1 },
   header: {
     paddingHorizontal: 16,
@@ -506,10 +593,6 @@ const styles = StyleSheet.create({
   clock: { fontSize: 17, lineHeight: 22, fontWeight: '800', fontVariant: ['tabular-nums'] },
   iconButton: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   scrollContent: { paddingBottom: 118 },
-  categoryTrack: { marginHorizontal: 16, padding: 4, flexDirection: 'row', gap: 4, borderRadius: 16 },
-  categoryButton: { flex: 1, minHeight: 52, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 12 },
-  categoryLabel: { fontSize: 15, lineHeight: 20, fontWeight: '900', letterSpacing: 0.2 },
-  categoryMeta: { marginTop: 1, fontSize: 10, lineHeight: 14, fontWeight: '600' },
   searchWrap: {
     marginHorizontal: 16,
     marginTop: 10,
@@ -521,13 +604,16 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   searchInput: { flex: 1, height: 40, paddingVertical: 0, fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  carouselViewport: { height: HERO_HEIGHT, marginTop: 12, overflow: 'hidden' },
+  carouselTrack: { height: HERO_HEIGHT, flexDirection: 'row' },
+  carouselCard: { height: HERO_HEIGHT, backfaceVisibility: 'hidden' },
   hero: {
-    minHeight: 312,
-    marginHorizontal: 16,
-    marginTop: 12,
+    width: '100%',
+    height: '100%',
     padding: 16,
     borderRadius: 24,
     overflow: 'hidden',
+    justifyContent: 'space-between',
   },
   heroGlow: {
     position: 'absolute',
@@ -581,13 +667,13 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   guideButtonText: { color: '#FFFFFF', fontSize: 11, lineHeight: 15, fontWeight: '800' },
-  heroChannelRow: { marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  heroChannelRow: { marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
   heroBadge: { width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   heroBadgeText: { color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '900' },
   heroChannelText: { flex: 1, minWidth: 0 },
   heroChannelName: { color: '#FFFFFF', fontSize: 21, lineHeight: 27, fontWeight: '900', letterSpacing: -0.3 },
   heroChannelMeta: { marginTop: 2, color: 'rgba(255,255,255,0.56)', fontSize: 11, lineHeight: 15, fontWeight: '600' },
-  programmePanel: { marginTop: 14, minHeight: 82, justifyContent: 'center' },
+  programmePanel: { marginTop: 10, minHeight: 78, justifyContent: 'center' },
   programmeTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   programmeEyebrow: { color: 'rgba(255,255,255,0.56)', fontSize: 10, lineHeight: 14, fontWeight: '800', letterSpacing: 0.5 },
   programmeTime: { color: 'rgba(255,255,255,0.55)', fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
@@ -597,14 +683,14 @@ const styles = StyleSheet.create({
   heroProgressValue: { height: 3, borderRadius: 2 },
   loadingLineWide: { width: '72%', height: 18, marginTop: 8, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.10)' },
   loadingLineShort: { width: '42%', height: 5, marginTop: 13, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.08)' },
-  heroFooter: { marginTop: 13, flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
+  heroFooter: { marginTop: 8, flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
   nextBlock: { flex: 1, minWidth: 0 },
   nextLabel: { color: 'rgba(255,255,255,0.45)', fontSize: 9, lineHeight: 13, fontWeight: '800', letterSpacing: 0.5 },
   nextTitle: { marginTop: 2, color: 'rgba(255,255,255,0.78)', fontSize: 11, lineHeight: 15, fontWeight: '600' },
   playButton: { height: 42, paddingHorizontal: 16, borderRadius: 21, flexDirection: 'row', alignItems: 'center', gap: 7 },
   playButtonText: { color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '900' },
   emptyHero: {
-    minHeight: 230,
+    height: HERO_HEIGHT,
     marginHorizontal: 16,
     marginTop: 12,
     borderRadius: 24,
@@ -614,33 +700,6 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { fontSize: 17, lineHeight: 23, fontWeight: '800' },
   emptyMeta: { fontSize: 12, lineHeight: 17, fontWeight: '500' },
-  sectionHeader: {
-    marginTop: 18,
-    marginBottom: 9,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-  },
-  sectionEyebrow: { fontSize: 9, lineHeight: 13, fontWeight: '900', letterSpacing: 1.6 },
-  sectionTitle: { marginTop: 1, fontSize: 19, lineHeight: 25, fontWeight: '900', letterSpacing: -0.3 },
-  sectionCount: { paddingBottom: 2, fontSize: 11, lineHeight: 15, fontWeight: '600' },
-  dialContent: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4 },
-  dialCard: {
-    width: DIAL_CARD_WIDTH,
-    height: 112,
-    marginRight: DIAL_CARD_GAP,
-    padding: 11,
-    borderRadius: 18,
-    borderWidth: 1.5,
-    justifyContent: 'space-between',
-  },
-  dialCardSelected: { transform: [{ translateY: -4 }] },
-  dialTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  dialNumber: { fontSize: 10, lineHeight: 14, fontWeight: '800', letterSpacing: 1.2, fontVariant: ['tabular-nums'] },
-  dialLiveDot: { width: 7, height: 7, borderRadius: 3.5 },
-  dialBadge: { fontSize: 28, lineHeight: 32, fontWeight: '900', letterSpacing: -1 },
-  dialName: { fontSize: 11, lineHeight: 15, fontWeight: '800' },
   recentBlock: { marginTop: 16 },
   recentHeader: { paddingHorizontal: 16, marginBottom: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   recentLabel: { fontSize: 11, lineHeight: 15, fontWeight: '800', letterSpacing: 0.4 },

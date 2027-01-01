@@ -76,6 +76,12 @@ export default function SearchScreen() {
     }
   }, [keyword, site, doSearch]);
 
+  const handleAggregateSearch = useCallback(() => {
+    const text = keyword.trim();
+    if (!text) return;
+    router.push({ pathname: '/aggregate-search', params: { keyword: text } });
+  }, [keyword, router]);
+
   const handleVodPress = useCallback(
     (vod: VodItem) => {
       if (!site) return;
@@ -88,7 +94,7 @@ export default function SearchScreen() {
   );
 
   const renderItem = useCallback(({ item, index }: { item: VodItem; index: number }) => (
-    <VodCard vod={item} baseUrl={site?.url} onPress={handleVodPress} index={index} />
+    <VodCard vod={item} baseUrl={site?.url} onPress={handleVodPress} index={index} inset />
   ), [handleVodPress, site?.url]);
 
   const renderContent = () => {
@@ -97,7 +103,7 @@ export default function SearchScreen() {
     }
 
     if (loading) {
-      return <PosterGridSkeleton contentContainerStyle={styles.listContent} />;
+      return <PosterGridSkeleton contentContainerStyle={styles.listContent} inset />;
     }
 
     if (errorMsg) {
@@ -138,6 +144,9 @@ export default function SearchScreen() {
           onSubmit={handleSubmit}
           placeholder="搜索电影、剧集、演员"
           autoFocus={!initialKeyword}
+          secondaryActionLabel="全站点搜索"
+          onSecondaryAction={handleAggregateSearch}
+          rounded
         />
         <Text style={[styles.siteText, { color: palette.secondaryText }]} numberOfLines={1}>
           {site ? `当前站点 · ${site.name}` : '请选择站点'}
@@ -192,6 +201,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   listContent: {
+    paddingHorizontal: 16,
     paddingTop: 1,
     paddingBottom: 136,
   },

@@ -8,13 +8,25 @@ interface SearchBarProps {
   onSubmit: () => void;
   placeholder?: string;
   autoFocus?: boolean;
+  secondaryActionLabel?: string;
+  onSecondaryAction?: () => void;
+  rounded?: boolean;
 }
 
-export function SearchBar({ value, onChangeText, onSubmit, placeholder = '搜索影视...', autoFocus }: SearchBarProps) {
+export function SearchBar({
+  value,
+  onChangeText,
+  onSubmit,
+  placeholder = '搜索影视...',
+  autoFocus,
+  secondaryActionLabel,
+  onSecondaryAction,
+  rounded = false,
+}: SearchBarProps) {
   const palette = useScreenPalette();
 
   return (
-    <View style={[styles.container, { backgroundColor: palette.card, borderColor: palette.border }]}>
+    <View style={[styles.container, rounded && styles.containerRounded, { backgroundColor: palette.card, borderColor: palette.border }]}>
       <Search size={19} color={palette.secondaryText} strokeWidth={1.8} />
       <TextInput
         style={[styles.input, { color: palette.text }]}
@@ -29,13 +41,34 @@ export function SearchBar({ value, onChangeText, onSubmit, placeholder = '搜索
         autoFocus={autoFocus}
       />
       {value ? (
-        <TouchableOpacity style={styles.clearBtn} onPress={() => onChangeText('')} activeOpacity={0.7}>
+        <TouchableOpacity style={[styles.clearBtn, rounded && styles.clearBtnRounded]} onPress={() => onChangeText('')} activeOpacity={0.7}>
           <X size={16} color={palette.secondaryText} strokeWidth={1.8} />
         </TouchableOpacity>
       ) : null}
-      <TouchableOpacity style={[styles.searchBtn, { backgroundColor: palette.accent }]} onPress={onSubmit} activeOpacity={0.8}>
-        <Text style={[styles.searchText, { color: palette.inverseText }]}>搜索</Text>
-      </TouchableOpacity>
+      <View style={[styles.actionGroup, rounded && styles.actionGroupRounded, { backgroundColor: palette.accent }]}>
+        <TouchableOpacity
+          style={styles.actionButton}
+          onPress={onSubmit}
+          activeOpacity={0.72}
+          accessibilityRole="button"
+          accessibilityLabel="搜索">
+          <Text style={[styles.searchText, { color: palette.inverseText }]}>搜索</Text>
+        </TouchableOpacity>
+        {secondaryActionLabel && onSecondaryAction ? (
+          <>
+            <Text style={[styles.actionSlash, { color: palette.inverseText }]}>/</Text>
+            <TouchableOpacity
+              style={[styles.actionButton, !value.trim() && styles.actionButtonDisabled]}
+              onPress={onSecondaryAction}
+              disabled={!value.trim()}
+              activeOpacity={0.72}
+              accessibilityRole="button"
+              accessibilityLabel={secondaryActionLabel}>
+              <Text style={[styles.searchText, { color: palette.inverseText }]}>{secondaryActionLabel}</Text>
+            </TouchableOpacity>
+          </>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -51,6 +84,9 @@ const styles = StyleSheet.create({
     paddingRight: 4,
     gap: 6,
   },
+  containerRounded: {
+    borderRadius: 21,
+  },
   input: {
     flex: 1,
     minWidth: 0,
@@ -61,14 +97,35 @@ const styles = StyleSheet.create({
   clearBtn: {
     width: 30,
     height: 30,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  searchBtn: {
+  clearBtnRounded: {
+    borderRadius: 15,
+  },
+  actionGroup: {
     minHeight: 34,
-    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  actionGroupRounded: {
+    borderRadius: 17,
+  },
+  actionButton: {
+    minHeight: 34,
+    paddingHorizontal: 9,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  actionButtonDisabled: { opacity: 0.45 },
+  actionSlash: {
+    alignSelf: 'center',
+    marginHorizontal: 1,
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '700',
+    opacity: 0.55,
   },
   searchText: {
     fontSize: 13,
